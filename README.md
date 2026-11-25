@@ -15,7 +15,7 @@ Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Z
 
 Dazu kommt die **Verwaltung** mit Team und Zugangs-IDs, Protokoll und Einstellungen.
 
-Version 0.8: neues ruhiges Design nach dem Vorbild von shadcn/ui, Vercel und Linear (neutral, Haarlinien, schwarze Hauptknöpfe), Seitenpanels, Bestätigungen mit Namen, Termin-Formular mit Entwurf, Leiste unten auf dem Handy. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach. Claude braucht auf dem Server das Paket `anthropic` und einen API-Key.
+Version 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
 
 Dateien aus dem Chat liegen im Datenordner unter `files/` mit Zufallsnamen. Heruntergeladen werden sie immer als Anhang, nur Bilder (PNG, JPEG, GIF, WebP) zeigt der Browser direkt an. Wer den Chat nicht sieht, bekommt auch die Datei nicht.
 
@@ -72,6 +72,21 @@ Rollen:
 | `UNITPOOL_CLAUDE_MODEL` | Standard: `claude-opus-5-5` |
 
 Geheimnisse stehen nur in diesen Variablen, nie in der Datenbank und nie im Repo.
+
+## Rollen und Zugänge
+
+- **Entwickler (Dev):** alles, was ein Admin darf, plus Entwickler-Konten verwalten. Eine Dev-ID entsteht nur auf dem Server:
+  `python -m unitpool_mail dev-id "Name" email@firma.de` (gibt die ID einmal aus; mit `--datei pfad` statt Ausgabe in eine Datei).
+- **Admin:** Team, Zugangs-IDs, Einstellungen, Not-Aus.
+- **Mitarbeiter:** Routinen, Freigaben, Chat, Kalender.
+- **Leser:** nur ansehen und chatten.
+
+## Kalender, Erinnerungen und Claude
+
+- **Termin per Satz:** im Kalender zum Beispiel „Morgen 14 Uhr Call mit Lisa wegen Angebot Müller“. Die Software erkennt Tag, Uhrzeit, Dauer, Personen, Art und Ort, prüft Überschneidungen und schlägt freie Zeiten vor. Das funktioniert ohne KI.
+- **Erinnerungen:** standardmäßig 15 Minuten vor jedem Termin (einstellbar bis 1 Tag). Sie kommen als Glocke in der Software, als Desktop-Hinweis (wenn erlaubt) und als Nachricht im eigenen Claude-Chat.
+- **Claude im Chat:** „Erstell mir morgen um 10 einen Termin mit Lisa“ legt den Termin direkt an. Claude sieht den Kalender, findet freie Zeiten und kann dem Claude eines Kollegen schreiben, zum Beispiel für eine Terminanfrage. Claude löscht nichts und verschickt keine Mails.
+- **Claude Code / Claude Desktop (MCP):** dieselben Werkzeuge (`termin_anlegen`, `termin_aus_satz`, `freie_zeit_finden`, `claude_nachricht`, ...) stehen über den MCP-Server bereit, mit den Rechten des persönlichen Schlüssels.
 
 ## Microsoft 365 anbinden
 

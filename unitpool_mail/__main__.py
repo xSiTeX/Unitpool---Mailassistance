@@ -1,5 +1,6 @@
 """Start: python -m unitpool_mail
-Prüfen der Microsoft-365-Anbindung (nur lesend): python -m unitpool_mail pruefen postfach@firma.de"""
+Prüfen der Microsoft-365-Anbindung (nur lesend): python -m unitpool_mail pruefen postfach@firma.de
+Entwickler-Zugang (Dev-ID) anlegen oder erneuern: python -m unitpool_mail dev-id "Name" email@firma.de [--datei pfad]"""
 import sys
 
 from . import VERSION, auth, compose, config, db, engine, providers, web
@@ -41,6 +42,37 @@ def check(mailboxes):
     return 1 if bad else 0
 
 
+def dev_id(args):
+    """Entwickler-Zugang anlegen oder erneuern. Nur auf dem Server möglich, nicht über die Oberfläche.
+    python -m unitpool_mail dev-id "Name" email@firma.de [--datei pfad]"""
+    out = None
+    if "--datei" in args:
+        i = args.index("--datei")
+        out = args[i + 1] if i + 1 < len(args) else None
+        args = args[:i] + args[i + 2:]
+    if len(args) < 2:
+        print('Aufruf: python -m unitpool_mail dev-id "Name" email@firma.de [--datei pfad]')
+        return 1
+    if db.PATH is None:   # nur einmal öffnen; Tests haben ihre eigene Datenbank schon geöffnet
+        db.init()
+    name, email = args[0], args[1].strip().lower()
+    u = db.one("SELECT * FROM users WHERE email=?", (email,))
+    if u:
+        db.x("UPDATE users SET role='dev', active=1 WHERE id=?", (u["id"],))
+        db.audit(None, "Entwickler-Zugang erneuert (Server)", u["name"])
+        aid = auth.issue_access_id(u["id"], None)
+    else:
+        _, aid = auth.create_member(name, email, "dev", None)
+    text = "Unitpool-Entwickler-Zugang\nName: %s\nE-Mail: %s\nRolle: Entwickler\nZugangs-ID: %s\n" % (u["name"] if u else name, email, aid)
+    if out:
+        with open(out, "a", encoding="utf-8") as f:
+            f.write("\n" + text)
+        print("Entwickler-Zugang gespeichert in %s" % out)
+    else:
+        print(text)
+    return 0
+
+
 def serve():
     db.init()
     compose.seed_templates()
@@ -72,6 +104,8 @@ def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in ("pruefen", "prüfen", "check"):
         return check(args[1:])
+    if args and args[0] in ("dev-id", "entwickler"):
+        return dev_id(args[1:])
     if args and args[0] in ("-h", "--help", "hilfe"):
         print(__doc__)
         return 0

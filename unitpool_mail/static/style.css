@@ -471,3 +471,20 @@ input[type=checkbox], input[type=radio] { accent-color: var(--primary); width: 1
 .card, .stat, .week, .month, .draft-note { box-shadow: 0 1px 2px rgba(16, 16, 24, .04); }
 .notice { background: var(--bg); }
 .empty { background: transparent; }
+
+/* ---------- Termin per Satz, Überschneidungen, Glocke */
+.smart { margin-bottom: 16px; }
+.smart-l { display: block; font-size: 13px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
+.smart-row { display: flex; gap: 8px; max-width: 720px; }
+.smart-row input { flex: 1; }
+.warnline, .okline { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.warnline .dot { background: var(--warn); transform: translateY(-1px); }
+.okline { color: var(--muted); }
+.okline .dot { background: var(--ok); }
+.check-box { margin: -4px 0 16px; min-height: 20px; }
+.bell { position: relative; }
+.bell .count { position: absolute; top: 0; right: 0; height: 16px; min-width: 16px; padding: 0 4px; font-size: 12px; background: var(--bad); color: #fff; }
+.bell .count[hidden] { display: none; }
+.notif-list > li.unread .title { font-weight: 600; }
+.notif-list > li { align-items: flex-start; }
+.notif-list .ev-dot { margin-top: 7px; background: var(--faint); }

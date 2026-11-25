@@ -8,7 +8,7 @@ import re
 import secrets
 import threading
 
-from . import assistant, config, db
+from . import assistant, auth, config, db
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS channels(
@@ -137,14 +137,14 @@ def members(user, cid):
     rows = db.q("SELECT u.id, u.name FROM channel_members m JOIN users u ON u.id=m.user_id "
                 "WHERE m.channel_id=? ORDER BY u.name", (cid,))
     return {"private": bool(ch["private"]), "members": rows,
-            "can_edit": bool(ch["private"]) and (ch["created_by"] == user["id"] or user["role"] == "admin")}
+            "can_edit": bool(ch["private"]) and (ch["created_by"] == user["id"] or auth.is_admin(user))}
 
 
 def update_members(user, cid, ids):
     ch = get_channel(user, cid)
     if not ch["private"]:
         raise ChatError("Nur Gruppen haben feste Mitglieder.")
-    if ch["created_by"] != user["id"] and user["role"] != "admin":
+    if ch["created_by"] != user["id"] and not auth.is_admin(user):
         raise ChatError("Mitglieder ändern darf nur, wer die Gruppe angelegt hat, oder ein Admin.", 403)
     if not _set_members(cid, set(ids or [])):
         raise ChatError("Eine Gruppe braucht mindestens ein Mitglied.")
@@ -274,9 +274,10 @@ def wants_claude(ch, body):
     return ch["kind"] == "claude" or re.search(r"(^|\s)@claude\b", body, re.I) is not None
 
 
-def bot_post(cid, body):
+def bot_post(cid, body, author=None):
+    """Nachricht einer KI: Claude selbst oder der Claude eines Kollegen ("Claude von Lisa")."""
     return db.x("INSERT INTO messages(channel_id, user_id, author, body, created, bot) VALUES(?,NULL,?,?,?,1)",
-                (cid, CLAUDE_NAME, body[:MAX_BODY * 2], db.now()))
+                (cid, (author or CLAUDE_NAME)[:80], body[:MAX_BODY * 2], db.now()))
 
 
 # ---------------------------------------------------------------- Claude im Chat
@@ -333,30 +334,43 @@ def _answer(user, ch):
 
 
 def reply(user, ch, hist):
+    """Claude antwortet und darf dabei Werkzeuge nutzen (Kalender, Team, Nachrichten an andere Claude-Profile)."""
     import anthropic
+    from . import agent
     convo = "\n".join("%s%s: %s" % (h["author"] or "?", " (KI)" if h["bot"] else "", h["body"]) for h in hist)
-    where = "privater Kanal mit %s" % user["name"] if ch["kind"] == "claude" else "Kanal #%s" % ch["name"] if ch["kind"] == "channel" else "Direktnachricht"
-    prompt = ("Ort: %s. Zuletzt geschrieben hat %s.\n\n<lagebild>\n%s\n</lagebild>\n\n<verlauf>\n%s\n</verlauf>\n\n"
-              "Antworte auf die letzte Nachricht." % (where, user["name"], situation(), convo))
+    where = "privater Claude-Chat von %s" % user["name"] if ch["kind"] == "claude" else "Kanal #%s" % ch["name"] if ch["kind"] == "channel" else "Direktnachricht"
+    prompt = ("Ort: %s. Den Auftrag gibt die letzte Nachricht von %s.\n\n<verlauf>\n%s\n</verlauf>\n\n"
+              "Antworte auf die letzte Nachricht von %s." % (where, user["name"], convo, user["name"]))
+    messages = [{"role": "user", "content": prompt}]
     client = anthropic.Anthropic()
-    try:
-        resp = client.beta.messages.create(
-            model=config.CLAUDE_MODEL, max_tokens=4000,
-            betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-            system=SYSTEM.replace("{company}", db.setting("company") or "Unitpool"),
-            output_config={"effort": "low"},
-            messages=[{"role": "user", "content": prompt}])
-    except anthropic.RateLimitError:
-        return "Ich bin gerade ausgelastet. Bitte gleich noch einmal fragen."
-    except anthropic.AuthenticationError:
-        return "Mein Zugang ist ungültig. Ein Admin muss den API-Key prüfen."
-    except anthropic.APIStatusError as e:
-        return "Fehler bei Claude (%s)." % e.status_code
-    except anthropic.APIConnectionError:
-        return "Ich bin gerade nicht erreichbar."
-    if resp.stop_reason == "refusal":
-        return "Dabei kann ich nicht helfen."
-    text = "".join(b.text for b in resp.content if b.type == "text").strip()
-    if resp.stop_reason == "max_tokens":
+    resp = None
+    for _ in range(8):   # höchstens 8 Runden mit Werkzeugen
+        try:
+            resp = client.beta.messages.create(
+                model=config.CLAUDE_MODEL, max_tokens=4000,
+                betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                system=agent.system_prompt(user), tools=agent.TOOLS,
+                output_config={"effort": "low"}, messages=messages)
+        except anthropic.RateLimitError:
+            return "Ich bin gerade ausgelastet. Bitte gleich noch einmal fragen."
+        except anthropic.AuthenticationError:
+            return "Mein Zugang ist ungültig. Ein Admin muss den API-Key prüfen."
+        except anthropic.APIStatusError as e:
+            return "Fehler bei Claude (%s)." % e.status_code
+        except anthropic.APIConnectionError:
+            return "Ich bin gerade nicht erreichbar."
+        if resp.stop_reason == "refusal":
+            return "Dabei kann ich nicht helfen."
+        if resp.stop_reason == "pause_turn":
+            messages.append({"role": "assistant", "content": resp.content})
+            continue
+        uses = [b for b in resp.content if b.type == "tool_use"]
+        if resp.stop_reason != "tool_use" or not uses:
+            break
+        messages.append({"role": "assistant", "content": resp.content})
+        messages.append({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": u.id, "content": agent.run(user, u.name, u.input)} for u in uses]})
+    text = "".join(b.text for b in resp.content if b.type == "text").strip() if resp else ""
+    if resp is not None and resp.stop_reason == "max_tokens":
         text += "\n\n(Antwort gekürzt.)"
-    return text or "(keine Antwort)"
+    return text or "(Erledigt.)"

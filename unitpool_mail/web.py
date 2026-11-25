@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 from urllib.parse import quote, unquote
 
-from . import VERSION, assistant, auth, calendar_, chat, compose, config, db, engine, providers
+from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, db, engine, providers, smart
 
 COOKIE = "up_session"
 SETUP_TOKEN = None
@@ -32,14 +32,14 @@ class ApiError(Exception):
 
 
 def route(method, pattern, role=None):
-    """role: None = öffentlich, 'viewer' = jeder Angemeldete, 'staff' = Mitarbeiter+Admin, 'admin'."""
+    """role: None = öffentlich, 'viewer' = jeder Angemeldete, 'staff' = ab Mitarbeiter, 'admin' = Admin und Dev, 'dev' = nur Dev."""
     def deco(fn):
         ROUTES.append((method, re.compile("^" + pattern + "$"), role, fn))
         return fn
     return deco
 
 
-RANK = {"viewer": 0, "staff": 1, "admin": 2}
+RANK = auth.RANK
 
 
 def need(user, role):
@@ -153,6 +153,69 @@ def cal_update(h, user, b, q, eid):
     return chat_call(calendar_.save, user, b, eid)
 
 
+def _check(user, people, start, end, exclude=None):
+    ids = [int(i) for i in people or [] if str(i).isdigit()] or [user["id"]]
+    return {"conflicts": smart.conflicts(user, ids, start, end, exclude),
+            "free": smart.free_slots(ids, max(5, (end - start) // 60), max(db.now(), start - 3600 * 2), count=3)}
+
+
+@route("POST", "/api/calendar/smart", "viewer")
+def cal_smart(h, user, b, q):
+    """Satz -> Terminvorschlag mit Überschneidungen und freien Alternativen. Legt nichts an."""
+    text = body_str(b, "text", 500).strip()
+    if not text:
+        raise ApiError("Bitte einen Satz eingeben, z. B. „Morgen 14 Uhr Call mit Lisa“.")
+    p = smart.parse(text, user)
+    p.update(_check(user, p["people"], p["start"], p["end"]))
+    return p
+
+
+@route("POST", "/api/calendar/check", "viewer")
+def cal_check(h, user, b, q):
+    try:
+        start, end = int(b.get("start")), int(b.get("end"))
+    except (TypeError, ValueError):
+        raise ApiError("Beginn und Ende fehlen.")
+    if end <= start:
+        return {"conflicts": [], "free": []}
+    ex = b.get("exclude")
+    return _check(user, b.get("people"), start, end, int(ex) if str(ex or "").isdigit() else None)
+
+
+# ================================================================ Benachrichtigungen
+@route("GET", "/api/notifications", "viewer")
+def notif_list(h, user, b, q):
+    try:
+        after = int((q.get("after") or ["0"])[0])
+    except ValueError:
+        after = 0
+    return calendar_.notifications(user, after)
+
+
+@route("POST", "/api/notifications/read", "viewer")
+def notif_read(h, user, b, q):
+    ids = b.get("ids")
+    calendar_.mark_read(user, [int(i) for i in ids if str(i).isdigit()] if isinstance(ids, list) else None)
+    return calendar_.notifications(user, limit=1)
+
+
+# ================================================================ Claude-Werkzeuge (für MCP und Tests)
+@route("GET", "/api/agent/tools", "viewer")
+def agent_tools(h, user, b, q):
+    return {"tools": agent.TOOLS}
+
+
+@route("POST", "/api/agent/tool", "viewer")
+def agent_tool(h, user, b, q):
+    name = body_str(b, "name", 60)
+    if name not in {t["name"] for t in agent.TOOLS}:
+        raise ApiError("Unbekanntes Werkzeug.", 404)
+    args = b.get("input") or {}
+    if not isinstance(args, dict):
+        raise ApiError("input muss ein Objekt sein.")
+    return {"result": agent.run(user, name, args)}
+
+
 @route("DELETE", r"/api/calendar/(\d+)", "viewer")
 def cal_delete(h, user, b, q, eid):
     chat_call(calendar_.delete, user, eid)
@@ -203,7 +266,8 @@ def me(h, user, b, q):
             "assistant": {"ok": ok, "info": why}, "kill_switch": db.setting("kill_switch") == "1",
             "test_mode": db.setting("test_mode") == "1",
             "pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"] if user else 0,
-            "unread": chat.unread_total(user) if user else 0}
+            "unread": chat.unread_total(user) if user else 0,
+            "notifications": calendar_.notifications(user, limit=1)["unread"] if user else 0}
 
 
 @route("GET", "/api/health")
@@ -450,7 +514,7 @@ def routine_run(h, user, b, q, rid):
     r = engine.get_routine(rid)
     if not r:
         raise ApiError("Routine nicht gefunden.", 404)
-    if user["role"] != "admin" and r["created_by"] != user["id"]:
+    if not auth.is_admin(user) and r["created_by"] != user["id"]:
         raise ApiError("Nur eigene Routinen starten.", 403)
     db.audit(user, "Routine von Hand gestartet", r["name"])
     run = engine.run_routine(rid, user["name"], user)
@@ -553,7 +617,8 @@ def team(h, user, b, q):
                  "access_hash IS NOT NULL AS has_access_id, pw != '' AS has_password FROM users ORDER BY created")
     invites = db.q("SELECT i.id, i.label, i.role, i.created, i.expires, i.used_at, u.name AS used_by_name FROM invites i "
                    "LEFT JOIN users u ON u.id=i.used_by ORDER BY i.id DESC LIMIT 50")
-    return {"users": users, "invites": invites, "roles": auth.ROLE_LABEL}
+    roles = {k: v for k, v in auth.ROLE_LABEL.items() if k != "dev" or auth.is_dev(user)}
+    return {"users": users, "invites": invites, "roles": roles}
 
 
 @route("POST", "/api/members", "admin")
@@ -571,6 +636,8 @@ def members_create(h, user, b, q):
             raise ApiError("Für jeden Mitarbeiter Name und E-Mail-Adresse angeben.")
         if db.one("SELECT id FROM users WHERE email=?", ((r.get("email") or "").strip().lower(),)):
             raise ApiError("Für %s gibt es schon ein Konto." % r["email"].strip())
+        if r.get("role") == "dev" and not auth.is_dev(user):
+            raise ApiError("Entwickler-Konten legt nur ein Entwickler an.", 403)
         if (r.get("role") or "staff") not in auth.ROLES:
             raise ApiError("Unbekannte Rolle.")
     out = []
@@ -585,6 +652,8 @@ def members_create(h, user, b, q):
 @route("POST", r"/api/users/(\d+)/access", "admin")
 def user_new_access(h, user, b, q, uid):
     u = db.one("SELECT id, name, email, role FROM users WHERE id=?", (uid,))
+    if u and u["role"] == "dev" and not auth.is_dev(user):
+        raise ApiError("Die ID eines Entwicklers erneuert nur ein Entwickler.", 403)
     if not u:
         raise ApiError("Konto nicht gefunden.", 404)
     return dict(u, access_id=auth.issue_access_id(uid, user))
@@ -615,8 +684,10 @@ def user_update(h, user, b, q, uid):
     mailbox = (body_str(b, "mailbox") or u["mailbox"] or u["email"]).strip().lower()
     if role not in auth.ROLES:
         raise ApiError("Unbekannte Rolle.")
-    if uid == user["id"] and (role != "admin" or not active):
-        raise ApiError("Du kannst dir selbst die Admin-Rolle nicht nehmen.")
+    if (u["role"] == "dev" or role == "dev") and not auth.is_dev(user):
+        raise ApiError("Entwickler-Konten ändert nur ein Entwickler.", 403)
+    if uid == user["id"] and (auth.RANK[role] < auth.RANK[u["role"]] or not active):
+        raise ApiError("Du kannst dir selbst keine Rechte nehmen und dich nicht sperren.")
     db.x("UPDATE users SET role=?, active=?, mailbox=? WHERE id=?", (role, active, mailbox, uid))
     if not active:
         db.x("DELETE FROM sessions WHERE user_id=?", (uid,))
@@ -682,11 +753,9 @@ def backup_now(h, user, b, q):
     return {"ok": True, "file": os.path.basename(path)}
 
 
-@route("POST", "/api/killswitch", "staff")
+@route("POST", "/api/killswitch", "admin")
 def killswitch(h, user, b, q):
     on = bool(b.get("on"))
-    if not on and user["role"] != "admin":
-        raise ApiError("Nur ein Admin kann den Not-Aus wieder lösen.", 403)
     db.set_setting("kill_switch", "1" if on else "0")
     db.audit(user, "NOT-AUS " + ("aktiviert" if on else "gelöst"))
     return {"kill_switch": on}

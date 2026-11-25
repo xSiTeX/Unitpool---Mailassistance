@@ -6,8 +6,18 @@ import time
 
 from . import config, db
 
-ROLES = ("admin", "staff", "viewer")
-ROLE_LABEL = {"admin": "Admin", "staff": "Mitarbeiter", "viewer": "Leser"}
+ROLES = ("dev", "admin", "staff", "viewer")
+ROLE_LABEL = {"dev": "Entwickler", "admin": "Admin", "staff": "Mitarbeiter", "viewer": "Leser"}
+RANK = {"viewer": 0, "staff": 1, "admin": 2, "dev": 3}
+
+
+def is_admin(u):
+    """Admin oder Entwickler (Dev). Devs dürfen alles, was Admins dürfen, und zusätzlich Devs verwalten."""
+    return bool(u) and u.get("role") in ("admin", "dev")
+
+
+def is_dev(u):
+    return bool(u) and u.get("role") == "dev"
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"   # ohne 0/O, 1/I
 _fails = {}
 
@@ -229,7 +239,7 @@ def user_for_api_key(key):
 
 def revoke_api_key(user, kid):
     k = db.one("SELECT * FROM api_keys WHERE id=?", (kid,))
-    if not k or (k["user_id"] != user["id"] and user["role"] != "admin"):
+    if not k or (k["user_id"] != user["id"] and not is_admin(user)):
         raise AuthError("Schlüssel nicht gefunden.")
     db.x("UPDATE api_keys SET revoked=1 WHERE id=?", (kid,))
     db.audit(user, "API-Schlüssel widerrufen", k["name"] or "")

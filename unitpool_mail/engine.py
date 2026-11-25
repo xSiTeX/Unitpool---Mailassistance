@@ -5,7 +5,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from . import compose, config, db, providers
+from . import auth, compose, config, db, providers
 
 KINDS = {"no_reply": "Erinnerung bei fehlender Antwort"}
 MODES = {"review": "Entwurf zur Freigabe", "draft": "Entwurf in Outlook ablegen", "auto": "Autonom senden"}
@@ -122,7 +122,7 @@ def save_routine(data, user, rid=None):
     mode = data.get("mode") or "review"
     if mode not in MODES:
         raise RoutineError("Unbekannter Modus.")
-    if mode == "auto" and user["role"] != "admin":
+    if mode == "auto" and not auth.is_admin(user):
         raise RoutineError("Autonom senden darf nur ein Admin einschalten.")
     params = clean_params(data.get("params"))
     sched = clean_schedule(data.get("schedule"))
@@ -131,7 +131,7 @@ def save_routine(data, user, rid=None):
     except (TypeError, ValueError):
         raise RoutineError("Tageslimit muss eine Zahl sein.")
     mailbox = (data.get("mailbox") or user.get("mailbox") or user["email"]).strip().lower()
-    if user["role"] != "admin" and mailbox != (user.get("mailbox") or user["email"]).lower():
+    if not auth.is_admin(user) and mailbox != (user.get("mailbox") or user["email"]).lower():
         raise RoutineError("Mitarbeiter können nur ihr eigenes Postfach verwenden.")
     nr = next_run(sched)
     approved = user["id"] if mode == "auto" else None
@@ -139,7 +139,7 @@ def save_routine(data, user, rid=None):
         old = get_routine(rid)
         if not old:
             raise RoutineError("Routine nicht gefunden.")
-        if user["role"] != "admin" and old["created_by"] != user["id"]:
+        if not auth.is_admin(user) and old["created_by"] != user["id"]:
             raise RoutineError("Nur eigene Routinen können geändert werden.")
         db.x("UPDATE routines SET name=?, kind=?, params=?, template_id=?, mode=?, schedule=?, daily_limit=?, "
              "mailbox=?, approved_by=?, updated=?, next_run=? WHERE id=?",
@@ -159,7 +159,7 @@ def set_status(rid, status, user):
     r = get_routine(rid)
     if not r:
         raise RoutineError("Routine nicht gefunden.")
-    if user["role"] != "admin" and r["created_by"] != user["id"]:
+    if not auth.is_admin(user) and r["created_by"] != user["id"]:
         raise RoutineError("Nur eigene Routinen.")
     db.x("UPDATE routines SET status=?, next_run=? WHERE id=?",
          (status, next_run(r["schedule"]) if status == "active" else None, rid))
@@ -170,7 +170,7 @@ def delete_routine(rid, user):
     r = get_routine(rid)
     if not r:
         raise RoutineError("Routine nicht gefunden.")
-    if user["role"] != "admin" and r["created_by"] != user["id"]:
+    if not auth.is_admin(user) and r["created_by"] != user["id"]:
         raise RoutineError("Nur eigene Routinen.")
     db.x("UPDATE outbox SET status='discarded', error='Routine gelöscht' WHERE routine_id=? AND status='pending'", (rid,))
     db.x("UPDATE routines SET status='deleted', next_run=NULL WHERE id=?", (rid,))
@@ -369,7 +369,7 @@ def outbox_item(oid):
 
 
 def may_decide(o, user):
-    if user is None or user["role"] == "admin":
+    if user is None or auth.is_admin(user):
         return True
     if user["role"] != "staff":
         return False
@@ -505,7 +505,7 @@ def daily_digest(now, provider=None):
     p = providers.get() if provider is None else provider
     mailbox = db.setting("digest_mailbox").strip()
     if not mailbox:
-        admin = db.one("SELECT mailbox, email FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1")
+        admin = db.one("SELECT mailbox, email FROM users WHERE role IN ('admin','dev') AND active=1 ORDER BY id LIMIT 1")
         mailbox = (admin or {}).get("mailbox") or (admin or {}).get("email") or ""
     if not mailbox:
         return None
@@ -530,7 +530,8 @@ class Scheduler(threading.Thread):
 
     def tick(self, now=None):
         now = now or db.now()
-        for job in (daily_backup, daily_digest):
+        from . import calendar_   # Termin-Erinnerungen laufen auch bei Not-Aus (der stoppt nur Mails)
+        for job in (daily_backup, daily_digest, calendar_.due_reminders):
             try:
                 job(now)
             except Exception as e:   # Nebenaufgaben dürfen den Zeitplan nie anhalten

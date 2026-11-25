@@ -83,6 +83,7 @@ const ICONS = {
   x: "M18 6 6 18M6 6l12 12",
   chevl: "M15 18l-6-6 6-6",
   chevr: "M9 18l6-6-6-6",
+  bell: "M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0",
   sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
   moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
   monitor: "M3 4h18v12H3zM8 20h8M12 16v4",
@@ -120,8 +121,9 @@ function fmtRel(ts) {
   if (a < 60) return s > 0 ? "gleich" : "gerade eben";
   return s > 0 ? "in " + f : "vor " + f;
 }
-const ROLE = { admin: "Admin", staff: "Mitarbeiter", viewer: "Leser" };
-const can = (role) => ME && ME.user && ({ viewer: 0, staff: 1, admin: 2 }[ME.user.role] >= { viewer: 0, staff: 1, admin: 2 }[role]);
+const ROLE = { dev: "Entwickler", admin: "Admin", staff: "Mitarbeiter", viewer: "Leser" };
+const RANKS = { viewer: 0, staff: 1, admin: 2, dev: 3 };
+const can = (role) => ME && ME.user && RANKS[ME.user.role] >= RANKS[role];
 
 const RUN_STATUS = { running: ["läuft", "acc pulse"], done: ["fertig", "ok"], error: ["Fehler", "bad"], stopped: ["gestoppt", "warn"] };
 const OUT_STATUS = { pending: ["wartet", "warn"], sent: ["gesendet", "ok"], draft: ["Entwurf abgelegt", "acc"], discarded: ["verworfen", ""], error: ["Fehler", "bad"], approved: ["freigegeben", "acc"] };
@@ -271,17 +273,65 @@ function shell(content, active, app) {
       href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null)), notices.filter(Boolean).length ? h("div", { class: "notices" }, notices) : null) : null;
   const kill = ME.kill_switch
     ? (can("admin") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
-    : (can("staff") ? h("button", { class: "btn sm danger tip-down tip-left", onclick: () => toggleKill(true), "aria-label": "Not-Aus: alle Routinen und jeden Mail-Versand anhalten", "data-tip": "Alle Routinen und Mails sofort anhalten" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
+    : (can("admin") ? h("button", { class: "btn sm danger tip-down tip-left", onclick: () => toggleKill(true), "aria-label": "Not-Aus: alle Routinen und jeden Mail-Versand anhalten", "data-tip": "Alle Routinen und Mails sofort anhalten" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
   const top = h("header", { class: "topbar" },
     h("a", { href: "#/", class: "brand", "aria-label": "Zur Startseite" }, h("img", { src: "/static/logo.png", alt: "Unitpool", class: "logo", width: 124, height: 26 }), h("span", { class: "brand-env" }, "Umgebung")),
     tabs,
-    h("div", { class: "top-r" }, themeButton(), kill,
+    h("div", { class: "top-r" }, bellButton(), themeButton(), kill,
       h("div", { class: "me" }, h("b", { title: ROLE[ME.user.role] }, ME.user.name),
         h("a", { href: "#", onclick: (e) => { e.preventDefault(); logout(); } }, "Abmelden")),
       iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "only-narrow tip-left tip-down")));
   const banners = [];
   if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, keine Mail wird verschickt."));
   return h("div", { class: "env" + (app === "chat" ? " is-chat" : "") }, top, sub, banners, h("main", { class: "main" }, h("div", { class: "page" + (app === "cal" ? " wide" : "") }, content)));
+}
+
+// ------------------------------------------------------------ Benachrichtigungen (Glocke)
+let notifLast = 0, notifTimer = null;
+function bellButton() {
+  const n = ME.notifications || 0;
+  const b = iconBtn("bell", n ? n + " neue Benachrichtigungen" : "Benachrichtigungen", openNotifications, "tip-left tip-down bell");
+  b.append(h("span", { class: "count bell-count", hidden: !n }, n > 99 ? "99+" : n));
+  return b;
+}
+function setBellCount(n) {
+  ME.notifications = n;
+  document.querySelectorAll(".bell-count").forEach((c) => { c.textContent = n > 99 ? "99+" : n; c.hidden = !n; });
+}
+async function openNotifications() {
+  const d = await api("GET", "/api/notifications");
+  const items = d.items.length ? h("ul", { class: "list notif-list" }, d.items.map((n) => h("li", { class: n.read_at ? "" : "unread" },
+    h("span", { class: "ev-dot " + (n.kind === "erinnerung" ? "k-kunde" : n.kind === "claude" ? "k-intern" : ""), "aria-hidden": "true" }),
+    h("div", { class: "grow" }, n.link ? h("a", { href: n.link, class: "title", onclick: () => dlg.close() }, n.title) : h("b", { class: "title" }, n.title),
+      n.body ? h("div", { class: "sub", style: { whiteSpace: "normal" } }, n.body) : null),
+    h("span", { class: "small muted", style: { whiteSpace: "nowrap" } }, fmtRel(n.created)))))
+    : h("div", { class: "empty" }, h("b", {}, "Keine Benachrichtigungen"), h("div", {}, "Erinnerungen an Termine und Calls erscheinen hier."));
+  const perm = "Notification" in window ? Notification.permission : "denied";
+  const desk = perm === "default" ? h("button", { type: "button", class: "btn", onclick: async () => {
+    const r = await Notification.requestPermission(); toast(r === "granted" ? "Desktop-Hinweise sind an" : "Desktop-Hinweise bleiben aus"); dlg.close(); } }, icon("bell"), "Desktop-Hinweise einschalten") : null;
+  const dlg = openDialog("Benachrichtigungen", [h("p", { class: "small muted" }, "Erinnerungen kommen standardmäßig 15 Minuten vor einem Termin, auch als Nachricht von Claude."), items],
+    desk ? [desk] : null);
+  if (d.unread) { const r = await api("POST", "/api/notifications/read", {}); setBellCount(r.unread); }
+}
+async function pollNotifications(first) {
+  if (!ME || !ME.user) return;
+  try {
+    const d = await api("GET", "/api/notifications?after=" + notifLast);
+    const fresh = d.items.filter((n) => n.id > notifLast);
+    if (!first) fresh.reverse().forEach((n) => {
+      toast(n.title);
+      if ("Notification" in window && Notification.permission === "granted") {
+        try { const x = new Notification(n.title, { body: n.body || "", tag: "unitpool-" + n.id }); x.onclick = () => { window.focus(); if (n.link) location.hash = n.link; }; } catch (e) { /* egal */ }
+      }
+    });
+    if (d.items.length) notifLast = Math.max(notifLast, ...d.items.map((n) => n.id));
+    setBellCount(d.unread);
+  } catch (e) { /* nächster Versuch */ }
+}
+function startNotifications() {
+  clearInterval(notifTimer);
+  pollNotifications(true);
+  notifTimer = setInterval(() => { if (!document.hidden) pollNotifications(false); }, 30000);
 }
 
 // ------------------------------------------------------------ Datum
@@ -524,6 +574,73 @@ async function pageChat(m) {
 }
 
 // ------------------------------------------------------------ Kalender
+let KIND_LABEL = { termin: "Termin", kunde: "Kundengespräch", intern: "Intern", abwesend: "Abwesend" };
+const REMIND = [[0, "Keine"], [5, "5 Minuten vorher"], [10, "10 Minuten vorher"], [15, "15 Minuten vorher"], [30, "30 Minuten vorher"],
+  [60, "1 Stunde vorher"], [120, "2 Stunden vorher"], [1440, "1 Tag vorher"]];
+const hm = (t) => fmtTime(t);
+function conflictView(c, onPick) {
+  const box = h("div", {});
+  if (c.conflicts.length) box.append(h("div", { class: "warnline", role: "status" }, h("span", { class: "dot" }),
+    h("div", {}, h("b", {}, "Überschneidung: "), c.conflicts.map((x) => x.person.split(" ")[0] + " hat " + x.title + " (" + hm(x.start) + "–" + hm(x.end) + ")").join("; "))));
+  if (c.conflicts.length && c.free.length) box.append(h("div", { class: "row", style: { marginTop: "8px" } }, h("span", { class: "small muted" }, "Frei wären:"),
+    c.free.map((f) => h("button", { type: "button", class: "btn sm", onclick: () => onPick(f) }, wdName(new Date(f.start * 1000)) + " " + fmtDate(f.start).slice(0, 6) + " " + hm(f.start)))));
+  if (!c.conflicts.length) box.append(h("div", { class: "okline" }, h("span", { class: "dot" }), "Alle Teilnehmer sind frei."));
+  return box;
+}
+
+// Draft-Format des Termin-Formulars (siehe pageEventForm), damit "Anpassen" das Formular vorbefüllt
+function proposalToDraft(p) {
+  const s = new Date(p.start * 1000), e = new Date(p.end * 1000), eShown = p.all_day ? addDays(e, -1) : e;
+  return { title: p.title, kind: p.kind, date: dayKey(s), endDate: dayKey(eShown), from: pad(s.getHours()) + ":" + pad(s.getMinutes()),
+    to: pad(e.getHours()) + ":" + pad(e.getMinutes()), allDay: !!p.all_day, loc: p.location || "", people: p.people, vis: "team", note: "", remind: "15" };
+}
+
+function smartBox(onDone) {
+  const inp = h("input", { type: "text", id: "smart-in", placeholder: "Morgen 14 Uhr Call mit Lisa wegen Angebot Müller", maxlength: 300, autocomplete: "off" });
+  const go = h("button", { type: "submit", class: "btn" }, icon("spark"), "Vorschlag");
+  const form = h("form", { class: "smart", onsubmit: async (e) => {
+    e.preventDefault(); if (!inp.value.trim()) { inp.focus(); return; }
+    go.disabled = true;
+    try { const p = await api("POST", "/api/calendar/smart", { text: inp.value }); smartPreview(p, inp, onDone); }
+    catch (ex) { toast(ex.message, true); }
+    go.disabled = false;
+  } }, h("label", { for: "smart-in", class: "smart-l" }, "Termin per Satz"), h("div", { class: "smart-row" }, inp, go));
+  return form;
+}
+
+function smartPreview(p, inp, onDone) {
+  const names = (ids) => ids.map((id) => (ME.people || []).find((x) => x.id === id)).filter(Boolean).map((x) => x.name);
+  const render_ = () => {
+    const s = new Date(p.start * 1000);
+    const endShown = p.all_day ? addDays(new Date(p.end * 1000), -1) : new Date(p.end * 1000);
+    const when = p.all_day ? wdName(s) + ", " + fmtDate(p.start) + (dayKey(s) !== dayKey(endShown) ? " bis " + fmtDate(sec(endShown)) : "") + ", ganztägig"
+      : wdName(s) + ", " + fmtDate(p.start) + ", " + hm(p.start) + "–" + hm(p.end) + " Uhr";
+    body.replaceChildren(h("dl", { class: "ev-view" },
+      h("dt", {}, "Titel"), h("dd", {}, h("b", {}, p.title)),
+      h("dt", {}, "Wann"), h("dd", {}, when),
+      h("dt", {}, "Für wen"), h("dd", {}, names(p.people).join(", ") || "dich"),
+      h("dt", {}, "Art"), h("dd", {}, h("span", { class: "ev-kind" }, h("span", { class: "ev-dot k-" + p.kind }), KIND_LABEL[p.kind] || p.kind)),
+      p.location ? [h("dt", {}, "Ort"), h("dd", {}, p.location)] : null),
+      ...(p.notes.length ? [h("ul", { class: "notes" }, p.notes.map((n) => h("li", {}, n)))] : []),
+      h("div", { style: { marginTop: "16px" } }, conflictView(p, (f) => { const d = p.end - p.start; p.start = f.start; p.end = f.start + d; p.conflicts = []; render_(); })));
+  };
+  const body = h("div", {});
+  render_();
+  const create = h("button", { type: "button", class: "btn primary", onclick: async () => {
+    create.disabled = true;
+    try {
+      await api("POST", "/api/calendar", { title: p.title, start: p.start, end: p.end, all_day: p.all_day, kind: p.kind, location: p.location, people: p.people, visibility: "team", remind: 15 });
+      dlg.close(); inp.value = ""; toast("Termin angelegt"); onDone();
+    } catch (ex) { toast(ex.message, true); create.disabled = false; }
+  } }, "Termin anlegen");
+  const adjust = h("button", { type: "button", class: "btn", onclick: () => {
+    try { sessionStorage.setItem("unitpool-termin-neu", JSON.stringify(proposalToDraft(p))); } catch (e) { /* egal */ }
+    dlg.close(); location.hash = "#/kalender/termin/neu?d=" + dayKey(new Date(p.start * 1000));
+  } }, "Anpassen");
+  const dlg = openDialog("Vorschlag prüfen", body, [create, adjust]);
+  create.focus();
+}
+
 // Muster "Kalender": Raster bleibt immer sichtbar. Klick auf einen Termin = Vorschau im Seitenpanel,
 // Anlegen und Bearbeiten = eigene Seite (Formular), weil das länger als 10 Sekunden dauert.
 function eventPreview(e, onChange) {
@@ -545,7 +662,8 @@ function eventPreview(e, onChange) {
   const dlg = openDialog(e.title, h("dl", { class: "ev-view" },
     h("div", { class: "ev-kind" }, h("span", { class: "ev-dot k-" + e.kind }), e.kind_label || ""),
     row("Wann", when), row("Ort", e.location), row("Für wen", e.people.map((p) => p.name).join(", ")),
-    row("Sichtbar für", e.visibility === "privat" ? "Nur Teilnehmer" : "Das ganze Team"), row("Notiz", e.note),
+    row("Sichtbar für", e.visibility === "privat" ? "Nur Teilnehmer" : "Das ganze Team"),
+    row("Erinnerung", (REMIND.find((r) => r[0] === (e.remind ?? 15)) || [0, ""])[1]), row("Notiz", e.note),
     row("Angelegt von", e.creator)), actions.length ? actions : null);
   if (!e.can_edit) dlg.querySelector(".dlg-b").append(h("p", { class: "small muted", style: { marginTop: "16px" } }, "Ändern kann nur, wer den Termin angelegt hat, oder ein Admin."));
 }
@@ -577,14 +695,16 @@ async function pageEventForm(m) {
   const pick = peoplePicker(meta.people, new Set(ev ? ev.people.map((p) => p.id) : [ME.user.id]));
   const vis = h("select", {}, h("option", { value: "team" }, "Das ganze Team"), h("option", { value: "privat", selected: ev && ev.visibility === "privat" ? "" : null }, "Nur Teilnehmer"));
   const note = h("textarea", { rows: 4, maxlength: 4000, placeholder: "Agenda, Telefonnummer, Unterlagen" }, ev ? ev.note || "" : "");
+  const remind = h("select", {}, REMIND.map(([v, l]) => h("option", { value: v, selected: (ev ? (ev.remind ?? 15) : 15) === v ? "" : null }, l)));
+  const checkBox = h("div", { class: "check-box", "aria-live": "polite" });
   const err = h("div", { class: "err", role: "alert" });
 
   // Entwurf: wird beim Tippen gemerkt (nur in diesem Browser-Tab), beim Speichern gelöscht
   const key = "unitpool-termin-" + (isNew ? "neu" : ev.id);
   const read = () => ({ title: title.value, kind: kind.value, date: date.value, endDate: endDate.value, from: from.value, to: to.value,
-    allDay: allDay.checked, loc: loc.value, people: pick.values(), vis: vis.value, note: note.value });
+    allDay: allDay.checked, loc: loc.value, people: pick.values(), vis: vis.value, note: note.value, remind: remind.value });
   const write = (d) => { title.value = d.title; kind.value = d.kind; date.value = d.date; endDate.value = d.endDate; from.value = d.from; to.value = d.to;
-    allDay.checked = d.allDay; loc.value = d.loc; vis.value = d.vis; note.value = d.note;
+    allDay.checked = d.allDay; loc.value = d.loc; vis.value = d.vis; note.value = d.note; if (d.remind != null) remind.value = d.remind;
     pick.querySelectorAll("input").forEach((i) => { i.checked = d.people.includes(Number(i.value)); }); syncAll(); };
   const original = JSON.stringify(read());
   let draftNote = null;
@@ -598,7 +718,23 @@ async function pageEventForm(m) {
     }
   } catch (x) { /* ohne Speicher geht es auch */ }
   let saveTimer = null;
-  const remember = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { sessionStorage.setItem(key, JSON.stringify(read())); } catch (x) { /* egal */ } }, 300); };
+  const times = () => {
+    const d0 = parseDay(date.value), d1 = parseDay(endDate.value || date.value);
+    if (allDay.checked) return [sec(d0), sec(addDays(d1, 1))];
+    const [fh, fm] = (from.value || "09:00").split(":").map(Number), [th, tm] = (to.value || "10:00").split(":").map(Number);
+    return [sec(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), fh, fm)), sec(new Date(d1.getFullYear(), d1.getMonth(), d1.getDate(), th, tm))];
+  };
+  let checkTimer = null;
+  const runCheck = () => { clearTimeout(checkTimer); checkTimer = setTimeout(async () => {
+    const [start, end] = times(); if (end <= start) { checkBox.replaceChildren(); return; }
+    try {
+      const c = await api("POST", "/api/calendar/check", { start, end, people: pick.values(), exclude: ev ? ev.id : null });
+      checkBox.replaceChildren(conflictView(c, (f) => { const s2 = new Date(f.start * 1000), e2 = new Date(f.end * 1000);
+        date.value = endDate.value = dayKey(s2); from.value = pad(s2.getHours()) + ":" + pad(s2.getMinutes()); to.value = pad(e2.getHours()) + ":" + pad(e2.getMinutes()); runCheck(); remember(); }));
+    } catch (x) { /* Prüfung ist nur ein Hinweis */ }
+  }, 350); };
+  const remember = () => { runCheck(); clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { sessionStorage.setItem(key, JSON.stringify(read())); } catch (x) { /* egal */ } }, 300); };
+  setTimeout(runCheck, 0);
 
   const back = "#/kalender?d=" + date.value;
   const save = h("button", { type: "submit", class: "btn primary" }, isNew ? "Termin anlegen" : "Änderungen speichern");
@@ -616,7 +752,7 @@ async function pageEventForm(m) {
     save.disabled = true;
     try {
       await api(isNew ? "POST" : "PUT", "/api/calendar" + (isNew ? "" : "/" + ev.id),
-        { title: title.value, kind: kind.value, start, end, all_day: allDay.checked, location: loc.value, note: note.value, visibility: vis.value, people: pick.values() });
+        { title: title.value, kind: kind.value, start, end, all_day: allDay.checked, location: loc.value, note: note.value, visibility: vis.value, people: pick.values(), remind: Number(remind.value) });
       try { sessionStorage.removeItem(key); } catch (y) { /* egal */ }
       toast(isNew ? "Termin angelegt" : "Termin gespeichert");
       location.hash = "#/kalender?d=" + date.value;
@@ -627,8 +763,8 @@ async function pageEventForm(m) {
     field("Titel", title), h("div", { class: "inline" }, field("Art", kind), field("Ort", loc)),
     h("div", { class: "inline" }, field("Datum", date), field("Bis Datum", endDate, "Nur bei mehrtägigen Terminen ändern.")),
     h("label", { class: "check" }, allDay, h("span", {}, "Ganztägig")), timeRow,
-    field("Für wen", pick, "Du kannst Termine auch für Kollegen eintragen, zum Beispiel ein Kundengespräch."),
-    field("Sichtbar für", vis), field("Notiz", note), err,
+    field("Für wen", pick, "Du kannst Termine auch für Kollegen eintragen, zum Beispiel ein Kundengespräch."), checkBox,
+    h("div", { class: "inline" }, field("Erinnerung", remind), field("Sichtbar für", vis)), field("Notiz", note), err,
     h("div", { class: "row", style: { marginTop: "6px" } }, save, h("a", { class: "btn ghost", href: back }, "Abbrechen")));
   setTimeout(() => title.focus(), 0);
   return h("div", {}, pageHead(isNew ? "Neuer Termin" : "Termin bearbeiten", isNew ? "Trag einen Termin für dich oder für Kollegen ein." : "Angelegt von " + (ev.creator || "?") + "."), form);
@@ -644,6 +780,7 @@ async function pageCalendar() {
   const days = view === "woche" ? 7 : 42;
   const to = addDays(from, days);
   const d = await api("GET", "/api/calendar?start=" + sec(from) + "&end=" + sec(to) + (person ? "&person=" + person : ""));
+  ME.people = d.people; KIND_LABEL = d.kinds;
   d.events.forEach((e) => { e.kind_label = d.kinds[e.kind]; });
   const today = dayKey(new Date());
   const reload = () => render(true);
@@ -679,10 +816,12 @@ async function pageCalendar() {
   const who = h("select", { id: "cal-who", onchange: (e) => go({ p: e.target.value }) },
     h("option", { value: "" }, "Alle sichtbaren Termine"), h("option", { value: ME.user.id, selected: person === String(ME.user.id) ? "" : null }, "Nur meine"),
     d.people.filter((p) => p.id !== ME.user.id).map((p) => h("option", { value: p.id, selected: person === String(p.id) ? "" : null }, p.name)));
+  const quick = can("staff") ? smartBox(reload) : null;
   const legend = h("div", { class: "legend", "aria-label": "Farben" }, Object.entries(d.kinds).map(([k, v]) => h("span", {}, h("span", { class: "ev-dot k-" + k }), v)));
   return h("div", {},
     pageHead("Kalender", "Termine für dich und für Kollegen. Private Termine sehen nur die Teilnehmer.",
       can("staff") ? h("a", { class: "btn primary", href: "#/kalender/termin/neu?d=" + (today >= dayKey(from) && today < dayKey(to) ? today : dayKey(from)) }, icon("plus"), "Termin anlegen") : null),
+    quick,
     h("div", { class: "cal-bar" },
       h("div", { class: "row" }, iconBtn("chevl", view === "woche" ? "Vorherige Woche" : "Vorheriger Monat", prev), h("button", { class: "btn sm", onclick: () => go({ d: dayKey(new Date()) }) }, "Heute"),
         iconBtn("chevr", view === "woche" ? "Nächste Woche" : "Nächster Monat", next), h("b", { class: "cal-label", "aria-live": "polite" }, label)),
@@ -1317,6 +1456,7 @@ async function renderInner(quiet, seq) {
 
 async function boot() {
   try { ME = await api("GET", "/api/me"); } catch (e) { ME = null; }
+  if (ME && ME.user) startNotifications(); else clearInterval(notifTimer);
   document.title = (ME && ME.company ? ME.company : "Unitpool") + " Umgebung";
   await render();
 }
