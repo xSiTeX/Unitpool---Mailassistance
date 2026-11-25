@@ -16,7 +16,7 @@
 /* Dunkel: weiches Grau statt Schwarz. Gilt bei Windows-Dunkelmodus, außer der Nutzer wählt "Hell". */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --page: #18181b; --bg: #202024; --subtle: #26262a; --muted-bg: #2a2a2f; --hover: #2a2a2f;
+    --page: #1c1c1f; --bg: #1c1c1f; --subtle: #222226; --muted-bg: #2a2a2f; --hover: #2a2a2f;
     --line: #34343a; --line-strong: #46464d;
     --text: #f4f4f5; --muted: #a8a8b0; --faint: #7c7c85;
     --primary: #f4f4f5; --primary-text: #18181b;
@@ -26,7 +26,7 @@
   }
 }
 :root[data-theme="dark"] {
-  --page: #18181b; --bg: #202024; --subtle: #26262a; --muted-bg: #2a2a2f; --hover: #2a2a2f;
+  --page: #1c1c1f; --bg: #1c1c1f; --subtle: #222226; --muted-bg: #2a2a2f; --hover: #2a2a2f;
   --line: #34343a; --line-strong: #46464d;
   --text: #f4f4f5; --muted: #a8a8b0; --faint: #7c7c85;
   --primary: #f4f4f5; --primary-text: #18181b;
