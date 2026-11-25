@@ -1,0 +1,593 @@
+"""HTTP-Server mit JSON-API und der Oberfläche (nur Python-Standardbibliothek)."""
+import json
+import mimetypes
+import os
+import re
+import secrets
+import time
+import traceback
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from . import VERSION, assistant, auth, compose, config, db, engine, providers
+
+COOKIE = "up_session"
+SETUP_TOKEN = None
+ROUTES = []
+
+
+class ApiError(Exception):
+    def __init__(self, msg, code=400):
+        super().__init__(msg)
+        self.code = code
+
+
+def route(method, pattern, role=None):
+    """role: None = öffentlich, 'viewer' = jeder Angemeldete, 'staff' = Mitarbeiter+Admin, 'admin'."""
+    def deco(fn):
+        ROUTES.append((method, re.compile("^" + pattern + "$"), role, fn))
+        return fn
+    return deco
+
+
+RANK = {"viewer": 0, "staff": 1, "admin": 2}
+
+
+def need(user, role):
+    if not user:
+        raise ApiError("Bitte anmelden.", 401)
+    if RANK[user["role"]] < RANK[role]:
+        raise ApiError("Dafür fehlt die Berechtigung.", 403)
+
+
+def body_str(b, key, maxlen=20000):
+    v = b.get(key)
+    if v is None:
+        return ""
+    if not isinstance(v, str):
+        raise ApiError("Feld %s muss Text sein." % key)
+    return v[:maxlen]
+
+
+# ================================================================ Konto
+@route("GET", "/api/me")
+def me(h, user, b, q):
+    ok, why = assistant.available()
+    p = providers.get()
+    return {"user": user, "needs_setup": auth.needs_setup(), "version": VERSION,
+            "company": db.setting("company"), "provider": p.name, "provider_label": p.label,
+            "assistant": {"ok": ok, "info": why}, "kill_switch": db.setting("kill_switch") == "1",
+            "test_mode": db.setting("test_mode") == "1",
+            "pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"] if user else 0}
+
+
+@route("POST", "/api/setup")
+def setup(h, user, b, q):
+    if not auth.needs_setup():
+        raise ApiError("Die Einrichtung ist schon erledigt.", 409)
+    if not secrets.compare_digest(body_str(b, "token").strip(), SETUP_TOKEN or ""):
+        raise ApiError("Der Einrichtungs-Code stimmt nicht. Er steht im Startfenster des Servers.", 403)
+    u = auth.create_user(body_str(b, "name"), body_str(b, "email"), body_str(b, "password"), "admin",
+                         body_str(b, "mailbox") or None)
+    db.audit(u, "Admin-Konto eingerichtet")
+    if providers.get().name == "demo":
+        providers.seed_demo(u["mailbox"])
+    return h.start_session(*auth.login(u["email"], body_str(b, "password"), h.client_address[0]))
+
+
+@route("POST", "/api/login")
+def login(h, user, b, q):
+    return h.start_session(*auth.login(body_str(b, "email"), body_str(b, "password"), h.client_address[0]))
+
+
+@route("POST", "/api/redeem")
+def redeem(h, user, b, q):
+    u = auth.redeem(body_str(b, "code"), body_str(b, "name"), body_str(b, "email"), body_str(b, "password"))
+    if providers.get().name == "demo":
+        providers.seed_demo(u["mailbox"])
+    return h.start_session(*auth.login(u["email"], body_str(b, "password"), h.client_address[0]))
+
+
+@route("POST", "/api/logout", "viewer")
+def logout(h, user, b, q):
+    auth.logout(h.token())
+    h.extra_headers.append(("Set-Cookie", "%s=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict" % COOKIE))
+    return {"ok": True}
+
+
+@route("POST", "/api/password", "viewer")
+def password(h, user, b, q):
+    auth.change_password(user, body_str(b, "old"), body_str(b, "new"))
+    return {"ok": True}
+
+
+# ================================================================ Übersicht
+@route("GET", "/api/overview", "viewer")
+def overview(h, user, b, q):
+    day = engine.start_of_day()
+    routines = [engine.routine_row(r) for r in db.q(
+        "SELECT r.*, u.name AS owner FROM routines r LEFT JOIN users u ON u.id=r.created_by "
+        "WHERE r.status!='deleted' ORDER BY r.next_run IS NULL, r.next_run")]
+    for r in routines:
+        r["running"] = r["id"] in engine._running
+    return {
+        "stats": {
+            "active": sum(1 for r in routines if r["status"] == "active"),
+            "pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"],
+            "sent_today": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='sent' AND sent_at>=?", (day,))["n"],
+            "errors": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='error'")["n"]
+                      + db.one("SELECT COUNT(*) AS n FROM runs WHERE status='error' AND started>=?", (day - 6 * 86400,))["n"],
+            "limit": int(db.setting("global_daily_limit") or 50),
+        },
+        "routines": routines,
+        "runs": recent_runs(8),
+        "activity": db.q("SELECT at, user_name, action, detail FROM audit ORDER BY id DESC LIMIT 12"),
+    }
+
+
+def recent_runs(limit, routine_id=None):
+    sql = ("SELECT runs.id, runs.routine_id, runs.started_by, runs.started, runs.finished, runs.status, runs.found, "
+           "runs.skipped, runs.queued, runs.sent, runs.error, routines.name AS routine FROM runs "
+           "LEFT JOIN routines ON routines.id=runs.routine_id")
+    args = []
+    if routine_id:
+        sql += " WHERE runs.routine_id=?"
+        args.append(routine_id)
+    return db.q(sql + " ORDER BY runs.id DESC LIMIT ?", args + [limit])
+
+
+# ================================================================ Vorlagen
+def template_input(b):
+    t = {k: body_str(b, k) for k in ("name", "subject", "salutation", "body", "closing")}
+    t["name"] = t["name"].strip()[:80]
+    if not t["name"] or not t["body"].strip():
+        raise ApiError("Name und Text der Vorlage sind Pflicht.")
+    bad = [k for k in compose.placeholders_in(t) if k not in compose.FIELDS]
+    if bad:
+        raise ApiError("Unbekannter Platzhalter: %s" % ", ".join("{{%s}}" % k for k in bad))
+    return t
+
+
+SAMPLE_FIELDS = {"vorname": "Anna", "nachname": "Becker", "name": "Anna Becker", "email": "anna.becker@example.com",
+                 "firma": "Becker Bau GmbH", "betreff": "Angebot Lagerfläche Halle 3", "tage": "23"}
+
+
+@route("GET", "/api/templates", "viewer")
+def templates(h, user, b, q):
+    rows = db.q("SELECT t.*, u.name AS author FROM templates t LEFT JOIN users u ON u.id=t.created_by ORDER BY t.name")
+    for r in rows:
+        r["used_by"] = db.one("SELECT COUNT(*) AS n FROM routines WHERE template_id=? AND status!='deleted'", (r["id"],))["n"]
+    return {"templates": rows, "fields": compose.FIELDS}
+
+
+@route("POST", "/api/templates/preview", "viewer")
+def template_preview(h, user, b, q):
+    t = {k: body_str(b, k) for k in ("subject", "salutation", "body", "closing")}
+    f = dict(SAMPLE_FIELDS, gesendet_am=compose.ddmmyyyy(time.time() - 23 * 86400),
+             heute=compose.ddmmyyyy(time.time()), absender=user["name"])
+    contact = {"first_name": "Anna", "last_name": "Becker", "gender": "f", "address": "sie"}
+    try:
+        return compose.render(t, f, contact, sender_name=user["name"])
+    except compose.TemplateError as e:
+        raise ApiError(str(e))
+
+
+@route("POST", "/api/templates", "staff")
+def template_create(h, user, b, q):
+    t = template_input(b)
+    if db.one("SELECT id FROM templates WHERE name=?", (t["name"],)):
+        raise ApiError("Eine Vorlage mit diesem Namen gibt es schon.")
+    tid = db.x("INSERT INTO templates(name, subject, salutation, body, closing, created_by, updated) VALUES(?,?,?,?,?,?,?)",
+               (t["name"], t["subject"], t["salutation"], t["body"], t["closing"], user["id"], db.now()))
+    db.audit(user, "Vorlage angelegt", t["name"])
+    return db.one("SELECT * FROM templates WHERE id=?", (tid,))
+
+
+@route("PUT", r"/api/templates/(\d+)", "staff")
+def template_update(h, user, b, q, tid):
+    t = template_input(b)
+    if not db.one("SELECT id FROM templates WHERE id=?", (tid,)):
+        raise ApiError("Vorlage nicht gefunden.", 404)
+    if db.one("SELECT id FROM templates WHERE name=? AND id!=?", (t["name"], tid)):
+        raise ApiError("Eine Vorlage mit diesem Namen gibt es schon.")
+    db.x("UPDATE templates SET name=?, subject=?, salutation=?, body=?, closing=?, updated=? WHERE id=?",
+         (t["name"], t["subject"], t["salutation"], t["body"], t["closing"], db.now(), tid))
+    db.audit(user, "Vorlage geändert", t["name"])
+    return db.one("SELECT * FROM templates WHERE id=?", (tid,))
+
+
+@route("DELETE", r"/api/templates/(\d+)", "staff")
+def template_delete(h, user, b, q, tid):
+    t = db.one("SELECT * FROM templates WHERE id=?", (tid,))
+    if not t:
+        raise ApiError("Vorlage nicht gefunden.", 404)
+    if db.one("SELECT id FROM routines WHERE template_id=? AND status!='deleted'", (tid,)):
+        raise ApiError("Die Vorlage wird noch von einer Routine benutzt.")
+    db.x("DELETE FROM templates WHERE id=?", (tid,))
+    db.audit(user, "Vorlage gelöscht", t["name"])
+    return {"ok": True}
+
+
+# ================================================================ Routinen
+@route("GET", "/api/routines", "viewer")
+def routines(h, user, b, q):
+    rows = db.q("SELECT r.*, u.name AS owner, t.name AS template FROM routines r LEFT JOIN users u ON u.id=r.created_by "
+                "LEFT JOIN templates t ON t.id=r.template_id WHERE r.status!='deleted' ORDER BY r.created DESC")
+    out = []
+    for r in rows:
+        r = engine.routine_row(r)
+        r["running"] = r["id"] in engine._running
+        out.append(r)
+    return {"routines": out, "modes": engine.MODES, "kinds": engine.KINDS,
+            "defaults": {"params": engine.DEFAULT_PARAMS, "daily_limit": 20, "mailbox": user.get("mailbox")}}
+
+
+@route("GET", r"/api/routines/(\d+)", "viewer")
+def routine_get(h, user, b, q, rid):
+    r = engine.get_routine(rid)
+    if not r or r["status"] == "deleted":
+        raise ApiError("Routine nicht gefunden.", 404)
+    owner = db.one("SELECT name FROM users WHERE id=?", (r["created_by"],))
+    r["owner"] = owner["name"] if owner else ""
+    r["running"] = rid in engine._running
+    return {"routine": r, "runs": recent_runs(20, rid)}
+
+
+@route("POST", "/api/routines", "staff")
+def routine_create(h, user, b, q):
+    return engine.save_routine(b, user)
+
+
+@route("PUT", r"/api/routines/(\d+)", "staff")
+def routine_update(h, user, b, q, rid):
+    return engine.save_routine(b, user, rid)
+
+
+@route("POST", r"/api/routines/(\d+)/(pause|resume)", "staff")
+def routine_status(h, user, b, q, rid, what):
+    engine.set_status(rid, "paused" if what == "pause" else "active", user)
+    return engine.get_routine(rid)
+
+
+@route("DELETE", r"/api/routines/(\d+)", "staff")
+def routine_delete(h, user, b, q, rid):
+    engine.delete_routine(rid, user)
+    return {"ok": True}
+
+
+@route("POST", r"/api/routines/(\d+)/preview", "viewer")
+def routine_preview(h, user, b, q, rid):
+    r = engine.get_routine(rid)
+    if not r:
+        raise ApiError("Routine nicht gefunden.", 404)
+    return engine.preview(r)
+
+
+@route("POST", "/api/routines/preview", "staff")
+def routine_preview_draft(h, user, b, q):
+    """Vorschau für ein noch nicht gespeichertes Formular."""
+    r = {"params": engine.clean_params(b.get("params")), "template_id": b.get("template_id"),
+         "mailbox": (b.get("mailbox") or user.get("mailbox") or user["email"]).lower()}
+    if not db.one("SELECT id FROM templates WHERE id=?", (r["template_id"],)):
+        raise ApiError("Bitte eine Vorlage wählen.")
+    return engine.preview(r)
+
+
+@route("POST", r"/api/routines/(\d+)/run", "staff")
+def routine_run(h, user, b, q, rid):
+    r = engine.get_routine(rid)
+    if not r:
+        raise ApiError("Routine nicht gefunden.", 404)
+    if user["role"] != "admin" and r["created_by"] != user["id"]:
+        raise ApiError("Nur eigene Routinen starten.", 403)
+    db.audit(user, "Routine von Hand gestartet", r["name"])
+    run = engine.run_routine(rid, user["name"], user)
+    return {"run": run}
+
+
+# ================================================================ Läufe
+@route("GET", "/api/runs", "viewer")
+def runs(h, user, b, q):
+    return {"runs": recent_runs(100)}
+
+
+@route("GET", r"/api/runs/(\d+)", "viewer")
+def run_get(h, user, b, q, run_id):
+    r = db.one("SELECT runs.*, routines.name AS routine FROM runs LEFT JOIN routines ON routines.id=runs.routine_id "
+               "WHERE runs.id=?", (run_id,))
+    if not r:
+        raise ApiError("Lauf nicht gefunden.", 404)
+    r["log"] = json.loads(r["log"] or "[]")
+    r["items"] = db.q("SELECT id, to_label, subject, status, error, sent_at FROM outbox WHERE run_id=? ORDER BY id", (run_id,))
+    return r
+
+
+# ================================================================ Freigaben
+@route("GET", "/api/outbox", "viewer")
+def outbox(h, user, b, q):
+    status = (q.get("status") or ["pending"])[0]
+    rows = db.q("SELECT o.id, o.routine_id, o.run_id, o.mailbox, o.to_label, o.subject, o.plain, o.html, o.fixes, "
+                "o.status, o.created, o.sent_at, o.error, r.name AS routine, r.created_by FROM outbox o "
+                "LEFT JOIN routines r ON r.id=o.routine_id WHERE o.status=? ORDER BY o.id DESC LIMIT 300", (status,))
+    for r in rows:
+        r["fixes"] = json.loads(r["fixes"] or "[]")
+        r["can_decide"] = engine.may_decide(r, user)
+    return {"items": rows}
+
+
+@route("POST", r"/api/outbox/(\d+)/(send|draft|discard|retry)", "staff")
+def outbox_action(h, user, b, q, oid, action):
+    if action == "discard":
+        return engine.discard(oid, user)
+    if action == "retry":
+        return engine.retry(oid, user)
+    return engine.deliver(oid, user, action)
+
+
+@route("POST", "/api/outbox/bulk", "staff")
+def outbox_bulk(h, user, b, q):
+    action = b.get("action")
+    if action not in ("send", "draft", "discard"):
+        raise ApiError("Unbekannte Aktion.")
+    ids = [int(i) for i in (b.get("ids") or [])][:200]
+    results = []
+    for oid in ids:
+        try:
+            results.append(engine.discard(oid, user) if action == "discard" else engine.deliver(oid, user, action))
+        except engine.RoutineError as e:
+            results.append({"id": oid, "status": "error", "error": str(e)})
+    return {"results": results}
+
+
+# ================================================================ Kontakte
+@route("GET", "/api/contacts", "viewer")
+def contacts(h, user, b, q):
+    return {"contacts": db.q("SELECT * FROM contacts ORDER BY last_name, first_name, email")}
+
+
+@route("POST", "/api/contacts", "staff")
+def contact_save(h, user, b, q):
+    email = body_str(b, "email").strip().lower()
+    if "@" not in email:
+        raise ApiError("Gültige E-Mail-Adresse angeben.")
+    vals = {k: body_str(b, k).strip() for k in ("first_name", "last_name", "gender", "address", "title", "salutation", "company")}
+    if vals["gender"] not in ("", "f", "m", "d"):
+        raise ApiError("Geschlecht: f, m, d oder leer.")
+    if vals["address"] not in ("", "sie", "du"):
+        raise ApiError("Anrede: sie oder du.")
+    db.x("INSERT INTO contacts(email, first_name, last_name, gender, address, title, salutation, company, no_reminders) "
+         "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(email) DO UPDATE SET first_name=excluded.first_name, "
+         "last_name=excluded.last_name, gender=excluded.gender, address=excluded.address, title=excluded.title, "
+         "salutation=excluded.salutation, company=excluded.company, no_reminders=excluded.no_reminders",
+         (email, vals["first_name"], vals["last_name"], vals["gender"], vals["address"] or "sie", vals["title"],
+          vals["salutation"], vals["company"], 1 if b.get("no_reminders") else 0))
+    db.audit(user, "Kontakt gespeichert", email)
+    return db.one("SELECT * FROM contacts WHERE email=?", (email,))
+
+
+@route("DELETE", r"/api/contacts/(.+)", "staff")
+def contact_delete(h, user, b, q, email):
+    from urllib.parse import unquote
+    email = unquote(email).lower()
+    db.x("DELETE FROM contacts WHERE email=?", (email,))
+    db.audit(user, "Kontakt gelöscht", email)
+    return {"ok": True}
+
+
+# ================================================================ Team (Admin)
+@route("GET", "/api/team", "admin")
+def team(h, user, b, q):
+    users = db.q("SELECT id, name, email, role, mailbox, active, created FROM users ORDER BY created")
+    invites = db.q("SELECT i.id, i.label, i.role, i.created, i.expires, i.used_at, u.name AS used_by_name FROM invites i "
+                   "LEFT JOIN users u ON u.id=i.used_by ORDER BY i.id DESC LIMIT 50")
+    return {"users": users, "invites": invites, "roles": auth.ROLE_LABEL}
+
+
+@route("POST", "/api/invites", "admin")
+def invites_create(h, user, b, q):
+    try:
+        return {"codes": auth.create_invites(b.get("count") or 1, b.get("role") or "staff", body_str(b, "label"), user)}
+    except ValueError:
+        raise ApiError("Anzahl muss eine Zahl sein.")
+
+
+@route("DELETE", r"/api/invites/(\d+)", "admin")
+def invite_delete(h, user, b, q, iid):
+    db.x("UPDATE invites SET expires=0 WHERE id=? AND used_by IS NULL", (iid,))
+    db.audit(user, "Zugangscode zurückgezogen", str(iid))
+    return {"ok": True}
+
+
+@route("PUT", r"/api/users/(\d+)", "admin")
+def user_update(h, user, b, q, uid):
+    u = db.one("SELECT * FROM users WHERE id=?", (uid,))
+    if not u:
+        raise ApiError("Konto nicht gefunden.", 404)
+    role = b.get("role", u["role"])
+    active = 1 if b.get("active", u["active"]) else 0
+    mailbox = (body_str(b, "mailbox") or u["mailbox"] or u["email"]).strip().lower()
+    if role not in auth.ROLES:
+        raise ApiError("Unbekannte Rolle.")
+    if uid == user["id"] and (role != "admin" or not active):
+        raise ApiError("Du kannst dir selbst die Admin-Rolle nicht nehmen.")
+    db.x("UPDATE users SET role=?, active=?, mailbox=? WHERE id=?", (role, active, mailbox, uid))
+    if not active:
+        db.x("DELETE FROM sessions WHERE user_id=?", (uid,))
+    db.audit(user, "Konto geändert", "%s: %s, %s" % (u["name"], auth.ROLE_LABEL[role], "aktiv" if active else "gesperrt"))
+    if providers.get().name == "demo":
+        providers.seed_demo(mailbox)
+    return {"ok": True}
+
+
+# ================================================================ Einstellungen, Not-Aus, Protokoll
+EDITABLE = ("company", "test_mode", "test_address", "internal_domains", "global_daily_limit", "font", "font_size",
+            "closing", "signature")
+
+
+@route("GET", "/api/settings", "viewer")
+def settings_get(h, user, b, q):
+    ok, info = providers.get().check()
+    return {"settings": {k: db.setting(k) for k in EDITABLE + ("kill_switch",)},
+            "provider": {"name": providers.get().name, "label": providers.get().label, "ok": ok, "info": info},
+            "assistant": dict(zip(("ok", "info"), assistant.available()))}
+
+
+@route("PUT", "/api/settings", "admin")
+def settings_put(h, user, b, q):
+    changed = []
+    for k in EDITABLE:
+        if k in b:
+            v = b[k]
+            v = ("1" if v else "0") if k == "test_mode" else str(v)[:4000]
+            if k == "global_daily_limit" and not v.isdigit():
+                raise ApiError("Tageslimit muss eine Zahl sein.")
+            if db.setting(k) != v:
+                db.set_setting(k, v)
+                changed.append(k)
+    if changed:
+        db.audit(user, "Einstellungen geändert", ", ".join(changed))
+    return settings_get(h, user, b, q)
+
+
+@route("POST", "/api/killswitch", "staff")
+def killswitch(h, user, b, q):
+    on = bool(b.get("on"))
+    if not on and user["role"] != "admin":
+        raise ApiError("Nur ein Admin kann den Not-Aus wieder lösen.", 403)
+    db.set_setting("kill_switch", "1" if on else "0")
+    db.audit(user, "NOT-AUS " + ("aktiviert" if on else "gelöst"))
+    return {"kill_switch": on}
+
+
+@route("GET", "/api/audit", "viewer")
+def audit_log(h, user, b, q):
+    return {"entries": db.q("SELECT * FROM audit ORDER BY id DESC LIMIT 500")}
+
+
+@route("POST", "/api/assistant", "staff")
+def assistant_call(h, user, b, q):
+    text = body_str(b, "text", 8000).strip()
+    if len(text) < 5:
+        raise ApiError("Bitte beschreibe die Routine in einem Satz.")
+    try:
+        return assistant.propose(text, user)
+    except assistant.AssistantError as e:
+        raise ApiError(str(e), 503)
+
+
+# ================================================================ Server
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Unitpool-Mailassistant/" + VERSION
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        if os.environ.get("UNITPOOL_LOG") == "1":
+            super().log_message(fmt, *args)
+
+    def token(self):
+        c = cookies.SimpleCookie(self.headers.get("Cookie") or "")
+        return c[COOKIE].value if COOKIE in c else None
+
+    def start_session(self, token, user):
+        flags = "Path=/; HttpOnly; SameSite=Strict; Max-Age=%d" % (config.SESSION_DAYS * 86400)
+        if config.SECURE_COOKIE:
+            flags += "; Secure"
+        self.extra_headers.append(("Set-Cookie", "%s=%s; %s" % (COOKIE, token, flags)))
+        return {"user": user}
+
+    def send(self, code, data, ctype="application/json; charset=utf-8"):
+        raw = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                             "frame-src 'self' data:; frame-ancestors 'none'")
+        self.send_header("Cache-Control", "no-store" if ctype.startswith("application/json") else "no-cache")
+        for k, v in self.extra_headers:
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(raw)
+
+    def static(self, path):
+        rel = "index.html" if path in ("/", "") else path[len("/static/"):] if path.startswith("/static/") else None
+        if rel is None:
+            return False
+        full = os.path.normpath(os.path.join(config.STATIC_DIR, rel))
+        if not full.startswith(config.STATIC_DIR) or not os.path.isfile(full):
+            return False
+        with open(full, "rb") as f:
+            data = f.read()
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        self.send(200, data, ctype)
+        return True
+
+    def handle_any(self, method):
+        self.extra_headers = []
+        url = urlparse(self.path)
+        try:
+            if method == "GET" and not url.path.startswith("/api/"):
+                if not self.static(url.path):
+                    self.send(404, b"Nicht gefunden", "text/plain; charset=utf-8")
+                return
+            body = {}
+            if method in ("POST", "PUT", "DELETE"):
+                if self.headers.get("X-Requested-With") != "unitpool":   # einfacher CSRF-Schutz
+                    raise ApiError("Ungültige Anfrage.", 403)
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > 1_000_000:
+                    raise ApiError("Anfrage zu groß.", 413)
+                if n:
+                    try:
+                        body = json.loads(self.rfile.read(n).decode("utf-8"))
+                    except ValueError:
+                        raise ApiError("Ungültiges JSON.")
+                if not isinstance(body, dict):
+                    raise ApiError("Ungültige Anfrage.")
+            user = auth.user_for(self.token())
+            for m, rx, role, fn in ROUTES:
+                hit = rx.match(url.path)
+                if m == method and hit:
+                    if role:
+                        need(user, role)
+                    args = [int(a) if a.isdigit() else a for a in hit.groups()]
+                    self.send(200, fn(self, user, body, parse_qs(url.query), *args))
+                    return
+            raise ApiError("Unbekannte Adresse.", 404)
+        except ApiError as e:
+            self.send(e.code, {"error": str(e)})
+        except (auth.AuthError, engine.RoutineError, compose.TemplateError) as e:
+            self.send(400, {"error": str(e)})
+        except Exception:
+            traceback.print_exc()
+            self.send(500, {"error": "Interner Fehler. Details stehen im Server-Fenster."})
+
+    def do_GET(self):
+        self.handle_any("GET")
+
+    def do_HEAD(self):
+        self.handle_any("GET")
+
+    def do_POST(self):
+        self.handle_any("POST")
+
+    def do_PUT(self):
+        self.handle_any("PUT")
+
+    def do_DELETE(self):
+        self.handle_any("DELETE")
+
+
+def make_server(host=None, port=None):
+    global SETUP_TOKEN
+    SETUP_TOKEN = os.environ.get("UNITPOOL_SETUP_TOKEN") or "-".join(
+        "".join(secrets.choice(auth.CODE_ALPHABET) for _ in range(4)) for _ in range(3))
+    return ThreadingHTTPServer((host or config.HOST, port if port is not None else config.PORT), Handler)

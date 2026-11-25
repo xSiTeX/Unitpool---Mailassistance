@@ -1,0 +1,700 @@
+/* Unitpool-Mailassistant – Oberfläche ohne Build-Schritt.
+   Daten aus Mails sind fremder Inhalt: immer als Text einsetzen (textContent), nie als HTML.
+   Mail-Vorschauen laufen in einem iframe mit sandbox (keine Skripte). */
+"use strict";
+
+const root = document.getElementById("root");
+let ME = null;
+let refreshTimer = null;
+
+// ------------------------------------------------------------ Grundlagen
+async function api(method, path, body) {
+  const opt = { method, headers: { "X-Requested-With": "unitpool" }, credentials: "same-origin" };
+  if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  let data = {};
+  try { data = await r.json(); } catch (e) { /* leer */ }
+  if (r.status === 401 && path !== "/api/login") { ME = null; render(); throw new Error(data.error || "Bitte anmelden."); }
+  if (!r.ok) throw new Error(data.error || ("Fehler " + r.status));
+  return data;
+}
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k === "value") el.value = v;
+    else if (k === "checked") el.checked = !!v;
+    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+const ICONS = {
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
+  repeat: "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3",
+  inbox: "M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13l3.5 7v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z",
+  play: "M6 4l14 8-14 8z",
+  pause: "M7 4h3v16H7zM14 4h3v16h-3z",
+  file: "M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM14 3v6h6M8 13h8M8 17h5",
+  users: "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8",
+  book: "M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5",
+  list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  stop: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM9 9h6v6H9z",
+  plus: "M12 5v14M5 12h14",
+  spark: "M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z",
+  eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
+  send: "M22 2 11 13M22 2l-7 20-4-9-9-4z",
+  shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+};
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "none"); svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "1.8"); svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  const p = document.createElementNS(ns, "path"); p.setAttribute("d", ICONS[name] || ""); svg.append(p);
+  return svg;
+}
+
+function toast(msg, bad) {
+  const t = h("div", { class: "toast" + (bad ? " bad" : ""), role: "status" }, msg);
+  document.body.append(t);
+  setTimeout(() => t.remove(), bad ? 6000 : 3200);
+}
+
+async function act(fn, okMsg) {
+  try { const r = await fn(); if (okMsg) toast(okMsg); return r; }
+  catch (e) { toast(e.message, true); throw e; }
+}
+
+const pad = (n) => String(n).padStart(2, "0");
+function fmtDate(ts) { if (!ts) return "–"; const d = new Date(ts * 1000); return pad(d.getDate()) + "." + pad(d.getMonth() + 1) + "." + d.getFullYear(); }
+function fmtTime(ts) { const d = new Date(ts * 1000); return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+function fmtDT(ts) { return ts ? fmtDate(ts) + ", " + fmtTime(ts) + " Uhr" : "–"; }
+function fmtRel(ts) {
+  if (!ts) return "–";
+  const s = ts - Date.now() / 1000, a = Math.abs(s);
+  const f = a < 60 ? "gleich" : a < 3600 ? Math.round(a / 60) + " Min." : a < 86400 ? Math.round(a / 3600) + " Std." : Math.round(a / 86400) + " Tagen";
+  if (a < 60) return s > 0 ? "gleich" : "gerade eben";
+  return s > 0 ? "in " + f : "vor " + f;
+}
+const ROLE = { admin: "Admin", staff: "Mitarbeiter", viewer: "Leser" };
+const can = (role) => ME && ME.user && ({ viewer: 0, staff: 1, admin: 2 }[ME.user.role] >= { viewer: 0, staff: 1, admin: 2 }[role]);
+
+const RUN_STATUS = { running: ["läuft", "acc pulse"], done: ["fertig", "ok"], error: ["Fehler", "bad"], stopped: ["gestoppt", "warn"] };
+const OUT_STATUS = { pending: ["wartet", "warn"], sent: ["gesendet", "ok"], draft: ["Entwurf abgelegt", "acc"], discarded: ["verworfen", ""], error: ["Fehler", "bad"], approved: ["freigegeben", "acc"] };
+function badge(map, key) { const [t, c] = map[key] || [key, ""]; return h("span", { class: "badge " + c }, h("span", { class: "dot" }), t); }
+function routineBadge(r) {
+  if (r.running) return h("span", { class: "badge acc pulse" }, h("span", { class: "dot" }), "läuft gerade");
+  if (r.status === "paused") return h("span", { class: "badge" }, "pausiert");
+  return h("span", { class: "badge ok" }, h("span", { class: "dot" }), "aktiv");
+}
+function modeBadge(mode) {
+  const m = { review: ["Freigabe", ""], draft: ["Entwurf", "acc"], auto: ["autonom", "warn"] }[mode] || [mode, ""];
+  return h("span", { class: "badge " + m[1] }, m[0]);
+}
+
+function mailPreview(mail) {
+  const frame = h("iframe", { sandbox: "", title: "Vorschau der Mail", loading: "lazy" });
+  frame.srcdoc = mail.html || "";
+  return h("div", { class: "mail" },
+    h("div", { class: "mail-head" },
+      mail.to_label || mail.to ? h("div", {}, h("b", {}, "An"), h("span", {}, mail.to_label || (mail.to || []).map((t) => t[1]).join(", "))) : null,
+      h("div", {}, h("b", {}, "Betreff"), h("span", {}, mail.subject || ""))),
+    frame);
+}
+
+function field(label, input, hint) { return h("label", { class: "f" }, h("span", {}, label), input, hint ? h("small", {}, hint) : null); }
+function emptyState(title, text, action) { return h("div", { class: "empty" }, h("b", {}, title), h("div", {}, text), action ? h("div", { style: { marginTop: "12px" } }, action) : null); }
+function pageHead(title, sub, ...actions) { return h("div", { class: "head" }, h("div", {}, h("h1", {}, title), sub ? h("p", {}, sub) : null), h("div", { class: "row" }, actions)); }
+
+// ------------------------------------------------------------ Anmeldung
+function authPage(kind) {
+  const err = h("div", { class: "err", role: "alert" });
+  const inputs = {};
+  const inp = (name, type, label, attrs) => { inputs[name] = h("input", Object.assign({ type, name, id: "f-" + name, required: true }, attrs || {})); return field(label, inputs[name]); };
+  const brand = h("div", { class: "brand" }, h("div", { class: "brand-mark" }, "U"), h("div", {}, h("div", { class: "brand-name" }, "Unitpool"), h("div", { class: "brand-sub" }, "Mailassistant")));
+  let title, sub, body, btn, path, switcher;
+  if (kind === "setup") {
+    title = "Einrichtung"; sub = "Lege das erste Admin-Konto an. Den Einrichtungs-Code zeigt das Server-Fenster beim Start.";
+    body = [inp("token", "text", "Einrichtungs-Code", { autocomplete: "off" }), inp("name", "text", "Dein Name", { autocomplete: "name" }),
+      inp("email", "email", "E-Mail-Adresse (= Postfach)", { autocomplete: "email" }), inp("password", "password", "Passwort (mind. 10 Zeichen)", { autocomplete: "new-password", minlength: 10 })];
+    btn = "Admin-Konto anlegen"; path = "/api/setup";
+  } else if (kind === "redeem") {
+    title = "Zugangscode einlösen"; sub = "Den Code hast du vom Admin bekommen. Er gilt einmal und 7 Tage.";
+    body = [inp("code", "text", "Zugangscode", { placeholder: "UP-XXXX-XXXX-XXXX", autocomplete: "off" }), inp("name", "text", "Dein Name", { autocomplete: "name" }),
+      inp("email", "email", "Deine E-Mail-Adresse", { autocomplete: "email" }), inp("password", "password", "Passwort festlegen (mind. 10 Zeichen)", { autocomplete: "new-password", minlength: 10 })];
+    btn = "Konto anlegen"; path = "/api/redeem";
+    switcher = h("div", { class: "switch" }, "Schon ein Konto? ", h("a", { href: "#/" }, "Anmelden"));
+  } else {
+    title = "Anmelden"; sub = "Routine-Mails im Blick, mit Freigabe und Protokoll.";
+    body = [inp("email", "email", "E-Mail-Adresse", { autocomplete: "username" }), inp("password", "password", "Passwort", { autocomplete: "current-password" })];
+    btn = "Anmelden"; path = "/api/login";
+    switcher = h("div", { class: "switch" }, "Neu im Team? ", h("a", { href: "#/code" }, "Zugangscode einlösen"));
+  }
+  const submit = h("button", { class: "btn primary", type: "submit" }, btn);
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = ""; submit.disabled = true;
+      const data = {}; for (const [k, el] of Object.entries(inputs)) data[k] = el.value;
+      try { await api("POST", path, data); location.hash = "#/"; await boot(); }
+      catch (ex) { err.textContent = ex.message; submit.disabled = false; }
+    },
+  }, body, err, submit);
+  return h("div", { class: "auth" }, h("div", { class: "card" }, brand, h("h1", {}, title), h("p", { class: "muted" }, sub), h("div", { style: { height: "14px" } }), form, switcher));
+}
+
+// ------------------------------------------------------------ Rahmen
+const NAV = [
+  ["#/", "Übersicht", "home", "viewer"], ["#/routinen", "Routinen", "repeat", "viewer"], ["#/freigaben", "Freigaben", "inbox", "viewer"],
+  ["#/laeufe", "Läufe", "list", "viewer"], ["#/vorlagen", "Vorlagen", "file", "viewer"], ["#/kontakte", "Kontakte", "book", "viewer"],
+  ["#/team", "Team", "users", "admin"], ["#/protokoll", "Protokoll", "shield", "viewer"], ["#/einstellungen", "Einstellungen", "gear", "viewer"],
+];
+
+function shell(content, active) {
+  const nav = h("nav", { class: "nav", "aria-label": "Hauptmenü" }, NAV.filter((n) => can(n[3])).map(([href, label, ic]) =>
+    h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, icon(ic), h("span", { class: "lbl" }, label),
+      href === "#/freigaben" && ME.pending ? h("span", { class: "count", "aria-label": ME.pending + " offen" }, ME.pending) : null)));
+  const kill = ME.kill_switch
+    ? (can("admin") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
+    : (can("staff") ? h("button", { class: "btn sm danger", onclick: () => toggleKill(true), title: "Hält sofort alle Routinen und jeden Versand an" }, icon("stop"), "Not-Aus") : null);
+  const side = h("aside", { class: "side" },
+    h("div", { class: "brand" }, h("div", { class: "brand-mark" }, "U"), h("div", {}, h("div", { class: "brand-name" }, ME.company || "Unitpool"), h("div", { class: "brand-sub" }, "Mailassistant"))),
+    nav,
+    h("div", { class: "side-foot" }, kill,
+      h("div", { class: "who" }, h("b", {}, ME.user.name), ROLE[ME.user.role], " · ",
+        h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("POST", "/api/logout"); ME = null; location.hash = "#/"; render(); } }, "Abmelden"))));
+  const banners = [];
+  if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, nichts wird verschickt."));
+  if (ME.test_mode) banners.push(h("div", { class: "banner warn" }, "Testmodus: Alle Mails gehen an die Testadresse aus den Einstellungen, nicht an Kunden."));
+  if (ME.provider === "demo") banners.push(h("div", { class: "banner info" }, "Demo-Daten: Postfach und Versand sind simuliert. Microsoft 365 wird in der Server-Konfiguration angebunden."));
+  return h("div", { class: "app" }, side, h("main", { class: "main" }, banners, h("div", { class: "page" }, content)));
+}
+
+async function toggleKill(on) {
+  if (on && !confirm("Not-Aus aktivieren? Alle Routinen und jeder Versand halten sofort an.")) return;
+  await act(() => api("POST", "/api/killswitch", { on }), on ? "Not-Aus aktiviert" : "Not-Aus gelöst");
+  await boot();
+}
+
+// ------------------------------------------------------------ Übersicht
+async function pageOverview() {
+  const d = await api("GET", "/api/overview");
+  const s = d.stats;
+  const stat = (v, l, alert) => h("div", { class: "stat" + (alert && v ? " alert" : "") }, h("div", { class: "v" }, v), h("div", { class: "l" }, l));
+  const routines = d.routines.length ? h("ul", { class: "list" }, d.routines.map((r) => h("li", {},
+    h("div", { class: "grow" }, h("a", { href: "#/routinen/" + r.id, class: "title" }, r.name),
+      h("div", { class: "sub" }, r.schedule_label, " · von ", r.owner || "?", r.next_run ? " · nächster Lauf " + fmtRel(r.next_run) : "")),
+    modeBadge(r.mode), routineBadge(r),
+    can("staff") ? h("button", { class: "btn sm", disabled: r.running || ME.kill_switch, onclick: () => runNow(r.id) }, icon("play"), "Starten") : null)))
+    : emptyState("Noch keine Routine", "Lege die erste an, zum Beispiel eine Erinnerung nach 3 Wochen ohne Antwort.", can("staff") ? h("a", { class: "btn primary", href: "#/routinen/neu" }, icon("plus"), "Neue Routine") : null);
+  const runs = d.runs.length ? h("ul", { class: "list" }, d.runs.map((r) => h("li", {},
+    h("div", { class: "grow" }, h("a", { href: "#/laeufe/" + r.id, class: "title" }, r.routine || "Routine"),
+      h("div", { class: "sub" }, fmtDT(r.started), " · ", r.started_by, " · ", r.found, " gefunden, ", r.queued, " zur Freigabe, ", r.sent, " gesendet")),
+    badge(RUN_STATUS, r.status))))
+    : emptyState("Noch keine Läufe", "Sobald eine Routine läuft, steht sie hier.");
+  const act_ = d.activity.length ? h("ul", { class: "list" }, d.activity.map((a) => h("li", {},
+    h("div", { class: "grow" }, h("div", { class: "title", style: { fontWeight: 520 } }, a.action, a.detail ? h("span", { class: "muted" }, " · ", a.detail) : null),
+      h("div", { class: "sub" }, a.user_name, " · ", fmtRel(a.at))))))
+    : emptyState("Noch nichts passiert", "");
+  scheduleRefresh(15000);
+  return h("div", {},
+    pageHead("Übersicht", "Was läuft, was wartet, was passiert ist.",
+      can("staff") ? h("a", { class: "btn primary", href: "#/routinen/neu" }, icon("plus"), "Neue Routine") : null),
+    h("div", { class: "stats" }, stat(s.active, "aktive Routinen"), stat(s.pending, "warten auf Freigabe"),
+      stat(s.sent_today + " / " + s.limit, "heute gesendet (Tageslimit)"), stat(s.errors, "Fehler (7 Tage)", true)),
+    h("div", { class: "grid g3" },
+      h("div", { class: "stack" }, h("div", { class: "card flush" }, h("h2", {}, "Routinen"), routines),
+        h("div", { class: "card flush" }, h("h2", {}, "Letzte Läufe"), runs)),
+      h("div", { class: "card flush" }, h("h2", {}, "Aktivität"), act_)));
+}
+
+async function runNow(id) {
+  const r = await act(() => api("POST", "/api/routines/" + id + "/run"));
+  const run = r.run;
+  toast(run.status === "done" ? "Lauf fertig: " + run.found + " gefunden, " + run.queued + " zur Freigabe, " + run.sent + " gesendet" : "Lauf: " + (run.error || run.status), run.status === "error");
+  await boot();
+}
+
+function scheduleRefresh(ms) {
+  clearInterval(refreshTimer);
+  const hash = location.hash;
+  refreshTimer = setInterval(() => { if (location.hash === hash && !document.hidden && !document.activeElement.matches("input,textarea,select")) render(true); }, ms);
+}
+
+// ------------------------------------------------------------ Routinen
+async function pageRoutines() {
+  const d = await api("GET", "/api/routines");
+  const list = d.routines.length ? h("div", { class: "card flush scroll-x" }, h("table", {},
+    h("thead", {}, h("tr", {}, ["Routine", "Zeitplan", "Modus", "Status", "Letzter Lauf", "Von"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, d.routines.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/routinen/" + r.id; } },
+      h("td", {}, h("b", {}, r.name), h("div", { class: "small muted" }, "Nach ", r.params.days, " Tagen ohne Antwort · Vorlage ", r.template || "?")),
+      h("td", {}, r.schedule_label), h("td", {}, modeBadge(r.mode)), h("td", {}, routineBadge(r)),
+      h("td", { class: "small" }, fmtDT(r.last_run)), h("td", { class: "small" }, r.owner || "–"))))))
+    : h("div", { class: "card" }, emptyState("Noch keine Routine", "Beschreib oben in einem Satz, was passieren soll, oder lege sie von Hand an."));
+  return h("div", {},
+    pageHead("Routinen", "Wiederkehrende Abläufe. Feste Regeln suchen die Fälle, Claude hilft beim Anlegen.",
+      can("staff") ? h("a", { class: "btn primary", href: "#/routinen/neu" }, icon("plus"), "Neue Routine") : null),
+    can("staff") ? claudeBox() : null, h("div", { style: { height: "16px" } }), list);
+}
+
+function claudeBox() {
+  const ta = h("textarea", { placeholder: "z. B. „Schreib jeden Montag um 9 Uhr allen eine Erinnerung, die seit 3 Wochen nicht auf ein Angebot geantwortet haben. Erst zur Freigabe.“", "aria-label": "Routine beschreiben" });
+  const out = h("div", {});
+  const btn = h("button", { class: "btn primary", disabled: !ME.assistant.ok }, icon("spark"), "Vorschlag erstellen");
+  btn.onclick = async () => {
+    btn.disabled = true; btn.textContent = "Claude denkt …"; out.replaceChildren();
+    try {
+      const p = await api("POST", "/api/assistant", { text: ta.value });
+      if (!p.understood) out.append(h("div", { class: "proposal" }, h("p", {}, p.explanation)));
+      else {
+        sessionStorage.setItem("proposal", JSON.stringify(p));
+        out.append(h("div", { class: "proposal" }, h("h3", {}, "Vorschlag: ", p.name), h("p", { class: "muted" }, p.explanation),
+          p.new_template ? h("p", { class: "small" }, "Dazu wird eine neue Vorlage „", p.new_template.name, "“ angelegt.") : null,
+          h("a", { class: "btn primary", href: "#/routinen/neu?vorschlag" }, "Prüfen und übernehmen")));
+      }
+    } catch (e) { out.append(h("div", { class: "err" }, e.message)); }
+    btn.disabled = false; btn.replaceChildren(icon("spark"), "Vorschlag erstellen");
+  };
+  return h("div", { class: "card claude" }, h("h2", {}, icon("spark"), " Mit Claude anlegen"),
+    h("p", { class: "muted small" }, "Claude macht aus deinem Satz einen Vorschlag. Gespeichert wird erst, wenn du ihn prüfst und übernimmst."),
+    ta, h("div", { class: "row", style: { marginTop: "10px" } }, btn, ME.assistant.ok ? null : h("span", { class: "small muted" }, ME.assistant.info)), out);
+}
+
+async function pageRoutineForm(id) {
+  const [rs, ts] = await Promise.all([api("GET", "/api/routines"), api("GET", "/api/templates")]);
+  let r;
+  let newTemplate = null;
+  if (id) r = (await api("GET", "/api/routines/" + id)).routine;
+  else if (location.hash.includes("vorschlag") && sessionStorage.getItem("proposal")) {
+    r = JSON.parse(sessionStorage.getItem("proposal")); newTemplate = r.new_template;
+  } else r = { name: "", mode: "review", daily_limit: 20, params: Object.assign({}, rs.defaults.params), schedule: { days: [0, 1, 2, 3, 4], time: "09:00" }, template_id: ts.templates[0] && ts.templates[0].id };
+  r.schedule = r.schedule || { days: [], time: "09:00" };
+  const P = r.params;
+  const name = h("input", { type: "text", value: r.name, placeholder: "z. B. Erinnerung Angebote", required: true });
+  const tplSel = h("select", {}, newTemplate ? h("option", { value: "new" }, "Neu: " + newTemplate.name + " (von Claude)") : null,
+    ts.templates.map((t) => h("option", { value: t.id, selected: t.id === r.template_id ? "" : null }, t.name)));
+  if (newTemplate) tplSel.value = "new";
+  const days = h("input", { type: "number", min: 1, max: 365, value: P.days });
+  const maxAge = h("input", { type: "number", min: 2, max: 730, value: P.max_age_days });
+  const only = h("input", { type: "text", value: (P.only_domains || []).join(", "), placeholder: "leer = alle" });
+  const excl = h("input", { type: "text", value: (P.exclude_domains || []).join(", "), placeholder: "z. B. gmail.com" });
+  const exclMails = h("input", { type: "text", value: (P.exclude_emails || []).join(", "), placeholder: "einzelne Adressen" });
+  const subj = h("input", { type: "text", value: P.subject_contains || "", placeholder: "z. B. Angebot" });
+  const subjNot = h("input", { type: "text", value: P.subject_excludes || "", placeholder: "z. B. Newsletter" });
+  const limit = h("input", { type: "number", min: 1, max: 500, value: r.daily_limit });
+  const mailbox = h("input", { type: "email", value: r.mailbox || rs.defaults.mailbox || "", disabled: !can("admin") });
+  const time = h("input", { type: "time", value: r.schedule.time || "09:00", style: { width: "120px" } });
+  const dayOn = new Set(r.schedule.days || []);
+  const dayBtns = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((lbl, i) => {
+    const b = h("button", { type: "button", class: dayOn.has(i) ? "on" : null, "aria-pressed": dayOn.has(i) ? "true" : "false" }, lbl);
+    b.onclick = () => { dayOn.has(i) ? dayOn.delete(i) : dayOn.add(i); b.classList.toggle("on"); b.setAttribute("aria-pressed", dayOn.has(i)); };
+    return b;
+  });
+  let mode = r.mode;
+  const modes = [["review", "Zur Freigabe", "Mails warten, bis jemand sie freigibt."], ["draft", "Entwurf ablegen", "Mails landen als Entwurf im Postfach."], ["auto", "Autonom senden", "Geht ohne Freigabe raus. Nur Admin."]];
+  const modeWrap = h("div", { class: "radio-cards", role: "radiogroup", "aria-label": "Modus" });
+  const drawModes = () => modeWrap.replaceChildren(...modes.map(([v, t, s]) => {
+    const dis = v === "auto" && !can("admin");
+    return h("label", { class: (mode === v ? "on" : "") + (dis ? " disabled" : "") },
+      h("input", { type: "radio", name: "mode", value: v, checked: mode === v, disabled: dis, onchange: () => { mode = v; drawModes(); } }), h("b", {}, t), h("span", {}, s));
+  }));
+  drawModes();
+  const err = h("div", { class: "err", role: "alert" });
+  const previewBox = h("div", {});
+
+  const collect = () => ({
+    name: name.value, kind: "no_reply", template_id: tplSel.value === "new" ? null : Number(tplSel.value), mode, daily_limit: Number(limit.value),
+    mailbox: mailbox.value, schedule: dayOn.size ? { days: [...dayOn].sort(), time: time.value } : null,
+    params: { days: Number(days.value), max_age_days: Number(maxAge.value), only_domains: only.value, exclude_domains: excl.value,
+      exclude_emails: exclMails.value, subject_contains: subj.value, subject_excludes: subjNot.value },
+  });
+  async function ensureTemplate(data) {
+    if (tplSel.value !== "new") return data;
+    const t = await api("POST", "/api/templates", newTemplate);
+    newTemplate = null; tplSel.replaceChildren(...[h("option", { value: t.id }, t.name)]); tplSel.value = t.id;
+    return Object.assign(data, { template_id: t.id });
+  }
+  const previewBtn = h("button", { type: "button", class: "btn" }, icon("eye"), "Vorschau: wen würde es treffen?");
+  previewBtn.onclick = async () => {
+    err.textContent = ""; previewBox.replaceChildren(h("p", { class: "muted" }, "Suche im Postfach …"));
+    try {
+      const data = await ensureTemplate(collect());
+      const p = await api("POST", "/api/routines/preview", data);
+      previewBox.replaceChildren(previewView(p));
+    } catch (e) { previewBox.replaceChildren(); err.textContent = e.message; }
+  };
+  const save = h("button", { type: "submit", class: "btn primary" }, id ? "Änderungen speichern" : "Routine anlegen");
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = ""; save.disabled = true;
+      try {
+        const data = await ensureTemplate(collect());
+        const saved = await api(id ? "PUT" : "POST", id ? "/api/routines/" + id : "/api/routines", data);
+        sessionStorage.removeItem("proposal"); toast(id ? "Gespeichert" : "Routine angelegt");
+        location.hash = "#/routinen/" + saved.id;
+      } catch (ex) { err.textContent = ex.message; save.disabled = false; }
+    },
+  },
+  h("div", { class: "grid g2" },
+    h("div", { class: "card" }, h("h2", {}, "Was und wen"),
+      field("Name", name), field("Vorlage", tplSel, newTemplate ? "Claude hat aus deinem Text eine Vorlage gemacht. Sie wird beim Speichern angelegt." : h("a", { href: "#/vorlagen" }, "Vorlagen bearbeiten")),
+      h("div", { class: "inline" }, field("Erinnern nach (Tagen)", days, "ohne Antwort"), field("Ältere ignorieren ab (Tagen)", maxAge)),
+      h("div", { class: "inline" }, field("Nur diese Domains", only), field("Domains ausschließen", excl)),
+      field("Adressen ausschließen", exclMails),
+      h("div", { class: "inline" }, field("Betreff enthält", subj), field("Betreff enthält nicht", subjNot))),
+    h("div", { class: "card" }, h("h2", {}, "Wann und wie"),
+      h("div", { class: "f" }, h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "5px" } }, "Zeitplan"),
+        h("div", { class: "row" }, h("div", { class: "seg", role: "group", "aria-label": "Wochentage" }, dayBtns), time),
+        h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Keine Tage gewählt = nur von Hand starten.")),
+      h("div", { style: { height: "12px" } }),
+      h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "6px" } }, "Modus"), modeWrap,
+      h("div", { class: "inline" }, field("Tageslimit", limit, "höchstens so viele Mails pro Tag"), field("Postfach", mailbox, can("admin") ? "aus dem gesendet wird" : "dein eigenes Postfach")))),
+  err, h("div", { class: "row", style: { marginTop: "16px" } }, save, previewBtn, h("a", { class: "btn ghost", href: id ? "#/routinen/" + id : "#/routinen" }, "Abbrechen")),
+  h("div", { style: { marginTop: "16px" } }, previewBox));
+  return h("div", {}, pageHead(id ? "Routine bearbeiten" : "Neue Routine", r.explanation || "Erinnerung an alle, die auf eine gesendete Mail nicht geantwortet haben."), form);
+}
+
+function previewView(p) {
+  return h("div", { class: "grid g2" },
+    h("div", { class: "card flush" }, h("h2", {}, p.hits.length, " Treffer"),
+      p.hits.length ? h("ul", { class: "list" }, p.hits.map((x) => h("li", {}, h("div", { class: "grow" }, h("div", { class: "title" }, x.to),
+        h("div", { class: "sub" }, x.subject, " · gesendet ", fmtDate(x.sent_at)), x.error ? h("div", { class: "err" }, x.error) : null)))) : emptyState("Keine Treffer", "Mit diesen Regeln gäbe es gerade nichts zu tun."),
+      p.skipped.length ? h("details", { style: { padding: "0 18px 14px" } }, h("summary", { class: "small muted" }, p.skipped.length, " übersprungen (mit Grund)"),
+        h("ul", { class: "small muted" }, p.skipped.map((s) => h("li", {}, s.to, " – ", s.subject, ": ", h("b", {}, s.reason))))) : null),
+    h("div", { class: "card" }, h("h2", {}, "So sieht die erste Mail aus"), p.sample ? [mailPreview(p.sample),
+      (p.sample.fixes || []).length ? h("ul", { class: "notes" }, p.sample.fixes.map((f) => h("li", {}, f))) : null] : h("p", { class: "muted" }, "Keine Mail zum Anzeigen.")));
+}
+
+async function pageRoutineDetail(id) {
+  const d = await api("GET", "/api/routines/" + id);
+  const r = d.routine;
+  const P = r.params;
+  const mine = can("admin") || (ME.user.id === r.created_by && can("staff"));
+  const previewBox = h("div", {});
+  const rules = [["Erinnert nach", P.days + " Tagen ohne Antwort"], ["Ältere ignoriert", "ab " + P.max_age_days + " Tagen"],
+    ["Nur Domains", (P.only_domains || []).join(", ") || "alle"], ["Ausgeschlossen", [...(P.exclude_domains || []), ...(P.exclude_emails || [])].join(", ") || "–"],
+    ["Betreff", [P.subject_contains ? "enthält „" + P.subject_contains + "“" : "", P.subject_excludes ? "nicht „" + P.subject_excludes + "“" : ""].filter(Boolean).join(", ") || "beliebig"],
+    ["Postfach", r.mailbox], ["Tageslimit", r.daily_limit], ["Angelegt von", r.owner + ", " + fmtDate(r.created)]];
+  scheduleRefresh(10000);
+  return h("div", {},
+    pageHead(r.name, r.kind_label + " · " + r.schedule_label,
+      mine ? h("button", { class: "btn primary", disabled: r.running || ME.kill_switch, onclick: () => runNow(r.id).then(() => render()) }, icon("play"), "Jetzt ausführen") : null,
+      h("button", { class: "btn", onclick: async () => { previewBox.replaceChildren(h("p", { class: "muted" }, "Suche …")); try { previewBox.replaceChildren(previewView(await api("POST", "/api/routines/" + id + "/preview"))); } catch (e) { previewBox.replaceChildren(h("div", { class: "err" }, e.message)); } } }, icon("eye"), "Vorschau"),
+      mine ? h("button", { class: "btn", onclick: async () => { await act(() => api("POST", "/api/routines/" + id + "/" + (r.status === "active" ? "pause" : "resume")), r.status === "active" ? "Pausiert" : "Fortgesetzt"); render(); } }, icon(r.status === "active" ? "pause" : "play"), r.status === "active" ? "Pausieren" : "Fortsetzen") : null,
+      mine ? h("a", { class: "btn", href: "#/routinen/" + id + "/bearbeiten" }, "Bearbeiten") : null,
+      mine ? h("button", { class: "btn danger", onclick: async () => { if (!confirm("Routine „" + r.name + "“ löschen? Wartende Freigaben werden verworfen.")) return; await act(() => api("DELETE", "/api/routines/" + id), "Gelöscht"); location.hash = "#/routinen"; } }, "Löschen") : null),
+    h("div", { class: "grid g3" },
+      h("div", { class: "card flush" }, h("h2", {}, "Läufe"), d.runs.length ? h("ul", { class: "list" }, d.runs.map((x) => h("li", {},
+        h("div", { class: "grow" }, h("a", { href: "#/laeufe/" + x.id, class: "title" }, fmtDT(x.started)), h("div", { class: "sub" }, x.started_by, " · ", x.found, " gefunden, ", x.skipped, " übersprungen, ", x.queued, " zur Freigabe, ", x.sent, " gesendet")),
+        badge(RUN_STATUS, x.status)))) : emptyState("Noch nicht gelaufen", r.next_run ? "Nächster Lauf " + fmtDT(r.next_run) : "Starte sie von Hand.")),
+      h("div", { class: "card" }, h("h2", {}, "Regeln"), h("div", { class: "row", style: { marginBottom: "12px" } }, routineBadge(r), modeBadge(r.mode)),
+        h("table", { class: "small" }, h("tbody", {}, rules.map(([k, v]) => h("tr", {}, h("td", { class: "muted", style: { paddingLeft: 0 } }, k), h("td", {}, String(v)))))),
+        r.next_run ? h("p", { class: "small muted", style: { marginTop: "10px" } }, "Nächster Lauf: ", fmtDT(r.next_run)) : null)),
+    h("div", { style: { marginTop: "16px" } }, previewBox));
+}
+
+// ------------------------------------------------------------ Freigaben
+async function pageOutbox() {
+  const status = new URLSearchParams(location.hash.split("?")[1] || "").get("status") || "pending";
+  const d = await api("GET", "/api/outbox?status=" + status);
+  const tabs = [["pending", "Wartend"], ["sent", "Gesendet"], ["draft", "Entwürfe"], ["error", "Fehler"], ["discarded", "Verworfen"]];
+  const chosen = new Set();
+  const countLbl = h("span", { class: "small muted" }, "");
+  const bulk = (action) => async () => {
+    if (!chosen.size) return toast("Erst Einträge auswählen.", true);
+    if (action === "send" && !confirm(chosen.size + " Mail(s) jetzt senden?" + (ME.test_mode ? " (Testmodus: an die Testadresse)" : ""))) return;
+    const r = await act(() => api("POST", "/api/outbox/bulk", { action, ids: [...chosen] }));
+    const bad = r.results.filter((x) => x.status === "error").length;
+    toast(bad ? bad + " Fehler, Rest erledigt" : "Erledigt: " + r.results.length, !!bad);
+    await boot();
+  };
+  const items = d.items.map((o) => {
+    const box = o.can_decide && status === "pending" ? h("input", { type: "checkbox", "aria-label": "Auswählen", onclick: (e) => e.stopPropagation(),
+      onchange: (e) => { e.target.checked ? chosen.add(o.id) : chosen.delete(o.id); countLbl.textContent = chosen.size ? chosen.size + " ausgewählt" : ""; } }) : null;
+    const detail = h("div", { style: { display: "none", padding: "0 18px 16px" } });
+    const li = h("li", { style: { flexWrap: "wrap", cursor: "pointer" } }, box,
+      h("div", { class: "grow" }, h("div", { class: "title" }, o.to_label), h("div", { class: "sub" }, o.subject, " · ", o.routine || "", " · ", fmtDT(o.created)),
+        o.error && status !== "pending" ? h("div", { class: "small " + (o.status === "error" ? "err" : "muted") }, o.error) : null),
+      badge(OUT_STATUS, o.status));
+    li.onclick = () => {
+      const open = detail.style.display === "none";
+      detail.style.display = open ? "block" : "none"; li.classList.toggle("item-open", open);
+      if (open && !detail.childElementCount) {
+        detail.append(h("div", { class: "grid g2" }, mailPreview(o), h("div", {},
+          (o.fixes || []).length ? [h("h3", {}, "Automatisch nach DIN 5008 geprüft"), h("ul", { class: "notes" }, o.fixes.map((f) => h("li", {}, f)))] : h("p", { class: "muted small" }, "Norm-Prüfung ohne Befund."),
+          o.can_decide && status === "pending" ? h("div", { class: "row", style: { marginTop: "14px" } },
+            h("button", { class: "btn primary", onclick: async () => { await act(() => api("POST", "/api/outbox/" + o.id + "/send"), "Erledigt"); boot(); } }, icon("send"), "Senden"),
+            h("button", { class: "btn", onclick: async () => { await act(() => api("POST", "/api/outbox/" + o.id + "/draft"), "Als Entwurf abgelegt"); boot(); } }, "Als Entwurf ablegen"),
+            h("button", { class: "btn danger", onclick: async () => { await act(() => api("POST", "/api/outbox/" + o.id + "/discard"), "Verworfen"); boot(); } }, "Verwerfen")) : null,
+          o.status === "error" && o.can_decide ? h("button", { class: "btn", style: { marginTop: "14px" }, onclick: async () => { await act(() => api("POST", "/api/outbox/" + o.id + "/retry"), "Erneut versucht"); boot(); } }, "Erneut versuchen") : null)));
+        detail.addEventListener("click", (e) => e.stopPropagation());
+      }
+    };
+    return [li, detail];
+  });
+  const toolbar = status === "pending" && d.items.some((o) => o.can_decide) ? h("div", { class: "toolbar" },
+    h("button", { class: "btn sm", onclick: (e) => { const boxes = e.target.closest(".card").querySelectorAll("li input[type=checkbox]"); const all = [...boxes].every((b) => b.checked); boxes.forEach((b) => { b.checked = !all; b.dispatchEvent(new Event("change")); }); } }, "Alle auswählen"),
+    h("button", { class: "btn sm primary", onclick: bulk("send") }, icon("send"), "Auswahl senden"),
+    h("button", { class: "btn sm", onclick: bulk("draft") }, "Als Entwürfe ablegen"),
+    h("button", { class: "btn sm danger", onclick: bulk("discard") }, "Verwerfen"), countLbl) : null;
+  return h("div", {},
+    pageHead("Freigaben", "Erinnerungen prüfen, bevor sie rausgehen. Klick auf einen Eintrag zeigt die Mail."),
+    h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, l]) => h("a", { href: "#/freigaben?status=" + k, class: k === status ? "on" : null, role: "tab", "aria-selected": k === status ? "true" : "false" }, l))),
+    h("div", { class: "card flush" }, toolbar, items.length ? h("ul", { class: "list" }, items) : emptyState(status === "pending" ? "Nichts wartet" : "Keine Einträge", status === "pending" ? "Neue Erinnerungen erscheinen hier nach dem nächsten Lauf." : "")));
+}
+
+// ------------------------------------------------------------ Läufe
+async function pageRuns() {
+  const d = await api("GET", "/api/runs");
+  scheduleRefresh(15000);
+  return h("div", {}, pageHead("Läufe", "Jeder Lauf einer Routine mit Ergebnis."),
+    h("div", { class: "card flush scroll-x" }, d.runs.length ? h("table", {},
+      h("thead", {}, h("tr", {}, ["Gestartet", "Routine", "Von", "Gefunden", "Übersprungen", "Freigabe", "Gesendet", "Status"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.runs.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/laeufe/" + r.id; } },
+        h("td", {}, fmtDT(r.started)), h("td", {}, r.routine || "–"), h("td", {}, r.started_by), h("td", {}, r.found), h("td", {}, r.skipped),
+        h("td", {}, r.queued), h("td", {}, r.sent), h("td", {}, badge(RUN_STATUS, r.status)))))) : emptyState("Noch keine Läufe", "")));
+}
+
+async function pageRunDetail(id) {
+  const r = await api("GET", "/api/runs/" + id);
+  return h("div", {}, pageHead("Lauf vom " + fmtDT(r.started), (r.routine || "Routine") + " · gestartet von " + r.started_by,
+      h("a", { class: "btn", href: "#/routinen/" + r.routine_id }, "Zur Routine")),
+    h("div", { class: "stats" }, [[r.found, "gefunden"], [r.skipped, "übersprungen"], [r.queued, "zur Freigabe / Entwurf"], [r.sent, "gesendet"]].map(([v, l]) => h("div", { class: "stat" }, h("div", { class: "v" }, v), h("div", { class: "l" }, l)))),
+    r.error ? h("div", { class: "card", style: { borderColor: "var(--bad)", marginBottom: "16px" } }, h("b", {}, "Fehler: "), r.error) : null,
+    h("div", { class: "card flush scroll-x" }, h("h2", {}, "Protokoll des Laufs"), r.log.length ? h("table", {},
+      h("thead", {}, h("tr", {}, ["Empfänger", "Betreff", "Ergebnis", "Grund"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, r.log.map((l) => h("tr", {}, h("td", {}, l.to || "–"), h("td", {}, l.subject || "–"),
+        h("td", {}, h("span", { class: "badge " + ({ "gesendet": "ok", "zur Freigabe": "warn", "Fehler": "bad", "Entwurf im Postfach": "acc" }[l.result] || "") }, l.result)), h("td", { class: "muted" }, l.reason || ""))))) : emptyState("Leer", "")));
+}
+
+// ------------------------------------------------------------ Vorlagen
+async function pageTemplates() {
+  const d = await api("GET", "/api/templates");
+  return h("div", {}, pageHead("Vorlagen", "Der feste Text deiner Routine-Mails. Namen, Daten und Betreffe setzt die Software ein.",
+      can("staff") ? h("a", { class: "btn primary", href: "#/vorlagen/neu" }, icon("plus"), "Neue Vorlage") : null),
+    h("div", { class: "card flush" }, d.templates.length ? h("ul", { class: "list" }, d.templates.map((t) => h("li", {},
+      h("div", { class: "grow" }, h("a", { href: "#/vorlagen/" + t.id, class: "title" }, t.name), h("div", { class: "sub" }, "Betreff: ", t.subject || "–", " · in ", t.used_by, " Routine(n)")),
+      h("span", { class: "small faint" }, fmtDate(t.updated))))) : emptyState("Keine Vorlagen", "")));
+}
+
+async function pageTemplateForm(id) {
+  const d = await api("GET", "/api/templates");
+  const t = id ? d.templates.find((x) => x.id === id) : { name: "", subject: "Erinnerung: {{betreff}}", salutation: "", body: "", closing: "" };
+  if (!t) throw new Error("Vorlage nicht gefunden.");
+  const ro = !can("staff");
+  const name = h("input", { type: "text", value: t.name, required: true, disabled: ro });
+  const subject = h("input", { type: "text", value: t.subject, disabled: ro });
+  const salutation = h("input", { type: "text", value: t.salutation || "", placeholder: "leer = automatisch (Kontakt, sonst „Guten Tag Vorname Nachname,“)", disabled: ro });
+  const body = h("textarea", { style: { minHeight: "220px" }, disabled: ro }, t.body);
+  body.value = t.body;
+  const closing = h("input", { type: "text", value: t.closing || "", placeholder: "leer = Gruß aus den Einstellungen", disabled: ro });
+  let last = body;
+  [subject, salutation, body, closing].forEach((el) => el.addEventListener("focus", () => { last = el; }));
+  const chips = h("div", { class: "chips" }, Object.entries(d.fields).map(([k, desc]) => h("button", { type: "button", class: "chip", title: desc, disabled: ro,
+    onclick: () => { const v = "{{" + k + "}}"; const s = last.selectionStart ?? last.value.length; last.value = last.value.slice(0, s) + v + last.value.slice(last.selectionEnd ?? s); last.focus(); last.selectionStart = last.selectionEnd = s + v.length; refresh(); } }, "{{" + k + "}}")));
+  const prev = h("div", {});
+  let timer;
+  const refresh = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const r = await api("POST", "/api/templates/preview", { subject: subject.value, salutation: salutation.value, body: body.value, closing: closing.value });
+        prev.replaceChildren(mailPreview(Object.assign({ to_label: "Anna Becker <anna.becker@example.com> (Beispiel)" }, r)),
+          r.fixes.length || r.warnings.length ? h("ul", { class: "notes" }, [...r.fixes, ...r.warnings].map((f) => h("li", {}, f))) : h("p", { class: "small muted", style: { marginTop: "8px" } }, "Norm-Prüfung ohne Befund."));
+      } catch (e) { prev.replaceChildren(h("div", { class: "err" }, e.message)); }
+    }, 350);
+  };
+  [subject, salutation, body, closing].forEach((el) => el.addEventListener("input", refresh));
+  refresh();
+  const err = h("div", { class: "err", role: "alert" });
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = "";
+      try {
+        await api(id ? "PUT" : "POST", id ? "/api/templates/" + id : "/api/templates", { name: name.value, subject: subject.value, salutation: salutation.value, body: body.value, closing: closing.value });
+        toast("Vorlage gespeichert"); location.hash = "#/vorlagen";
+      } catch (ex) { err.textContent = ex.message; }
+    },
+  }, field("Name", name), field("Betreff", subject), field("Anrede", salutation),
+  h("div", { class: "f" }, h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "5px" } }, "Text"), body,
+    h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Ohne Anrede, Gruß und Unterschrift. Platzhalter einfügen:"), chips),
+  field("Gruß", closing), err,
+  ro ? null : h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),
+    h("a", { class: "btn ghost", href: "#/vorlagen" }, "Abbrechen"),
+    id && !t.used_by ? h("button", { type: "button", class: "btn danger", onclick: async () => { if (!confirm("Vorlage löschen?")) return; await act(() => api("DELETE", "/api/templates/" + id), "Gelöscht"); location.hash = "#/vorlagen"; } }, "Löschen") : null));
+  return h("div", {}, pageHead(id ? t.name : "Neue Vorlage", "Rechts siehst du die Mail mit Beispieldaten, gesetzt nach DIN 5008."),
+    h("div", { class: "grid g2" }, h("div", { class: "card" }, form), h("div", { class: "card" }, h("h2", {}, "Vorschau"), prev)));
+}
+
+// ------------------------------------------------------------ Kontakte
+async function pageContacts() {
+  const d = await api("GET", "/api/contacts");
+  const f = {};
+  const inp = (k, ph) => (f[k] = h("input", { type: k === "email" ? "email" : "text", placeholder: ph || "" }));
+  const gender = (f.gender = h("select", {}, h("option", { value: "" }, "–"), h("option", { value: "f" }, "Frau"), h("option", { value: "m" }, "Herr"), h("option", { value: "d" }, "divers")));
+  const address = (f.address = h("select", {}, h("option", { value: "sie" }, "Sie"), h("option", { value: "du" }, "du")));
+  const noRem = h("input", { type: "checkbox" });
+  const err = h("div", { class: "err" });
+  const fill = (c) => { for (const k of ["email", "first_name", "last_name", "title", "company", "salutation"]) f[k].value = c[k] || ""; gender.value = c.gender || ""; address.value = c.address || "sie"; noRem.checked = !!c.no_reminders; f.email.focus(); };
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = "";
+      const data = { no_reminders: noRem.checked }; for (const [k, el] of Object.entries(f)) data[k] = el.value;
+      try { await api("POST", "/api/contacts", data); toast("Kontakt gespeichert"); render(); } catch (ex) { err.textContent = ex.message; }
+    },
+  }, field("E-Mail", inp("email", "name@firma.de")), h("div", { class: "inline" }, field("Vorname", inp("first_name")), field("Nachname", inp("last_name"))),
+  h("div", { class: "inline3" }, field("Geschlecht", gender), field("Anrede", address), field("Titel", inp("title", "Dr."))),
+  field("Firma", inp("company")), field("Eigene Anrede", inp("salutation", "leer = automatisch"), "überschreibt die automatische Anrede"),
+  h("label", { class: "check" }, noRem, h("span", {}, "Diesem Kontakt nie Erinnerungen schicken")), err,
+  h("button", { class: "btn primary", type: "submit" }, "Speichern"));
+  return h("div", {}, pageHead("Kontakte", "Optional: sorgt für die richtige Anrede („Sehr geehrte Frau Becker,“) und Ausnahmen."),
+    h("div", { class: "grid g3" },
+      h("div", { class: "card flush scroll-x" }, d.contacts.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Name", "E-Mail", "Firma", "Anrede", ""].map((t) => h("th", {}, t)))),
+        h("tbody", {}, d.contacts.map((c) => h("tr", { class: "click", onclick: () => fill(c) },
+          h("td", {}, [c.title, c.first_name, c.last_name].filter(Boolean).join(" ") || "–"), h("td", {}, c.email), h("td", {}, c.company || "–"),
+          h("td", {}, c.address === "du" ? "du" : "Sie", c.no_reminders ? h("span", { class: "badge warn", style: { marginLeft: "6px" } }, "keine Erinnerungen") : null),
+          h("td", {}, can("staff") ? h("button", { class: "btn sm ghost", onclick: async (e) => { e.stopPropagation(); if (!confirm("Kontakt löschen?")) return; await act(() => api("DELETE", "/api/contacts/" + encodeURIComponent(c.email)), "Gelöscht"); render(); } }, "Löschen") : null)))))
+        : emptyState("Keine Kontakte", "Ohne Kontakt nutzt die Software den Namen aus der Mail: „Guten Tag Anna Becker,“.")),
+      can("staff") ? h("div", { class: "card" }, h("h2", {}, "Kontakt anlegen oder ändern"), form) : null));
+}
+
+// ------------------------------------------------------------ Team
+async function pageTeam() {
+  const d = await api("GET", "/api/team");
+  const count = h("input", { type: "number", min: 1, max: 20, value: 4, style: { width: "90px" } });
+  const role = h("select", { style: { width: "160px" } }, h("option", { value: "staff" }, "Mitarbeiter"), h("option", { value: "viewer" }, "Leser"), h("option", { value: "admin" }, "Admin"));
+  const label = h("input", { type: "text", value: "Mitarbeiter", style: { width: "200px" } });
+  const out = h("div", {});
+  const make = h("button", { class: "btn primary" }, icon("plus"), "Codes erzeugen");
+  make.onclick = async () => {
+    const r = await act(() => api("POST", "/api/invites", { count: Number(count.value), role: role.value, label: label.value }));
+    const text = r.codes.map((c) => c.label + ": " + c.code).join("\n");
+    out.replaceChildren(h("div", { class: "card", style: { borderColor: "var(--accent)", marginTop: "14px" } },
+      h("h3", {}, "Neue Zugangscodes"), h("p", { class: "small muted" }, "Nur jetzt sichtbar. Jeder Code gilt einmal und 7 Tage. Einlösen unter dieser Adresse → „Zugangscode einlösen“."),
+      h("div", { class: "codes" }, r.codes.map((c) => h("div", { class: "code-row" }, h("span", { class: "grow" }, c.label, " · ", ROLE[c.role]), h("span", { class: "mono" }, c.code)))),
+      h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(text); toast("Kopiert"); } catch (e) { toast("Kopieren nicht möglich, bitte markieren.", true); } } }, "Alle kopieren")));
+  };
+  const userRows = d.users.map((u) => {
+    const sel = h("select", { "aria-label": "Rolle von " + u.name, disabled: u.id === ME.user.id }, Object.entries(d.roles).map(([k, v]) => h("option", { value: k, selected: k === u.role ? "" : null }, v)));
+    const mb = h("input", { type: "email", value: u.mailbox || u.email, "aria-label": "Postfach von " + u.name });
+    const save = async (active) => { await act(() => api("PUT", "/api/users/" + u.id, { role: sel.value, active, mailbox: mb.value }), "Gespeichert"); render(); };
+    sel.onchange = () => save(!!u.active); mb.onchange = () => save(!!u.active);
+    return h("tr", {}, h("td", {}, h("b", {}, u.name), h("div", { class: "small muted" }, u.email)), h("td", {}, sel), h("td", {}, mb),
+      h("td", {}, u.active ? h("span", { class: "badge ok" }, "aktiv") : h("span", { class: "badge bad" }, "gesperrt")),
+      h("td", {}, u.id === ME.user.id ? h("span", { class: "small muted" }, "du") : h("button", { class: "btn sm " + (u.active ? "danger" : ""), onclick: () => save(!u.active) }, u.active ? "Sperren" : "Entsperren")));
+  });
+  return h("div", {}, pageHead("Team", "Konten, Rollen und Zugangscodes. Mitarbeiter legen Routinen an, Leser schauen nur zu, Admins dürfen alles."),
+    h("div", { class: "card", style: { marginBottom: "16px" } }, h("h2", {}, "Zugangscodes für neue Mitarbeiter"),
+      h("div", { class: "row" }, h("label", { class: "small" }, "Anzahl ", count), h("label", { class: "small" }, "Rolle ", role), h("label", { class: "small" }, "Bezeichnung ", label), make), out),
+    h("div", { class: "card flush scroll-x", style: { marginBottom: "16px" } }, h("h2", {}, "Konten"), h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Rolle", "Postfach", "Status", ""].map((t) => h("th", {}, t)))), h("tbody", {}, userRows))),
+    h("div", { class: "card flush scroll-x" }, h("h2", {}, "Ausgegebene Codes"), d.invites.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Bezeichnung", "Rolle", "Erstellt", "Status", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.invites.map((i) => {
+        const st = i.used_at ? h("span", { class: "badge ok" }, "eingelöst von " + (i.used_by_name || "?")) : i.expires < Date.now() / 1000 ? h("span", { class: "badge" }, "abgelaufen") : h("span", { class: "badge warn" }, "offen bis " + fmtDate(i.expires));
+        return h("tr", {}, h("td", {}, i.label), h("td", {}, ROLE[i.role]), h("td", {}, fmtDate(i.created)), h("td", {}, st),
+          h("td", {}, !i.used_at && i.expires > Date.now() / 1000 ? h("button", { class: "btn sm ghost", onclick: async () => { await act(() => api("DELETE", "/api/invites/" + i.id), "Zurückgezogen"); render(); } }, "Zurückziehen") : null));
+      }))) : emptyState("Noch keine Codes", "")));
+}
+
+// ------------------------------------------------------------ Protokoll
+async function pageAudit() {
+  const d = await api("GET", "/api/audit");
+  return h("div", {}, pageHead("Protokoll", "Jede Aktion mit Zeit und Person. Einträge lassen sich nicht ändern oder löschen."),
+    h("div", { class: "card flush scroll-x" }, h("table", {}, h("thead", {}, h("tr", {}, ["Zeit", "Wer", "Aktion", "Details"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.entries.map((a) => h("tr", {}, h("td", { class: "small", style: { whiteSpace: "nowrap" } }, fmtDT(a.at)), h("td", {}, a.user_name), h("td", {}, a.action), h("td", { class: "muted small" }, a.detail || "")))))));
+}
+
+// ------------------------------------------------------------ Einstellungen
+async function pageSettings() {
+  const d = await api("GET", "/api/settings");
+  const s = d.settings;
+  const admin = can("admin");
+  const testMode = h("input", { type: "checkbox", checked: s.test_mode === "1", disabled: !admin });
+  const els = {};
+  const inp = (k, type, attrs) => (els[k] = h(type === "textarea" ? "textarea" : "input", Object.assign({ type: type === "textarea" ? null : type, value: s[k], disabled: !admin }, attrs || {})));
+  const sig = inp("signature", "textarea", { style: { minHeight: "110px" } }); sig.value = s.signature;
+  const err = h("div", { class: "err" });
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = "";
+      const data = { test_mode: testMode.checked }; for (const [k, el] of Object.entries(els)) data[k] = el.value;
+      try { await api("PUT", "/api/settings", data); toast("Gespeichert"); await boot(); } catch (ex) { err.textContent = ex.message; }
+    },
+  },
+  h("h2", {}, "Sicherheit"),
+  h("label", { class: "check" }, testMode, h("span", {}, h("b", {}, "Testmodus"), h("br"), h("span", { class: "small muted" }, "Jede Mail geht an die Testadresse statt an den Kunden. Erst ausschalten, wenn die Routinen sitzen."))),
+  field("Testadresse", inp("test_address", "email", { placeholder: "test@unitpool.de" })),
+  h("div", { class: "inline" }, field("Tageslimit für alle Routinen", inp("global_daily_limit", "number", { min: 1 })), field("Interne Domains", inp("internal_domains", "text", { placeholder: "unitpool.de" }), "an diese wird nie erinnert")),
+  h("h2", { style: { marginTop: "10px" } }, "Mail-Layout"),
+  h("div", { class: "inline3" }, field("Firma", inp("company", "text")), field("Schrift", inp("font", "text")), field("Schriftgröße", inp("font_size", "text"))),
+  field("Gruß (Standard)", inp("closing", "text")), field("Signatur unter dem Namen", sig, "z. B. Firma, Adresse, Telefon. Nach DIN 5008 mit „-- “ abgetrennt."),
+  err, admin ? h("button", { class: "btn primary", type: "submit" }, "Speichern") : h("p", { class: "small muted" }, "Nur Admins können Einstellungen ändern."));
+  const oldPw = h("input", { type: "password", autocomplete: "current-password" });
+  const newPw = h("input", { type: "password", autocomplete: "new-password", minlength: 10 });
+  const pwForm = h("form", { onsubmit: async (e) => { e.preventDefault(); await act(() => api("POST", "/api/password", { old: oldPw.value, new: newPw.value }), "Passwort geändert. Bitte neu anmelden."); ME = null; render(); } },
+    field("Bisheriges Passwort", oldPw), field("Neues Passwort (mind. 10 Zeichen)", newPw), h("button", { class: "btn", type: "submit" }, "Passwort ändern"));
+  const status = (ok, title, info) => h("div", { class: "row", style: { marginBottom: "10px", alignItems: "flex-start" } }, h("span", { class: "badge " + (ok ? "ok" : "warn") }, h("span", { class: "dot" }), ok ? "bereit" : "prüfen"), h("div", {}, h("b", {}, title), h("div", { class: "small muted" }, info)));
+  return h("div", {}, pageHead("Einstellungen", ""),
+    h("div", { class: "grid g3" }, h("div", { class: "card" }, form),
+      h("div", { class: "stack" },
+        h("div", { class: "card" }, h("h2", {}, "Verbindungen"), status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info), status(d.assistant.ok, "Claude-Assistent", d.assistant.info),
+          h("p", { class: "small muted" }, "Zugangsdaten stehen nur in der Server-Konfiguration (Umgebungsvariablen), nie in der Datenbank.")),
+        h("div", { class: "card" }, h("h2", {}, "Mein Passwort"), pwForm))));
+}
+
+// ------------------------------------------------------------ Router
+const ROUTES = [
+  [/^#?\/?$/, pageOverview, "#/"],
+  [/^#\/routinen$/, pageRoutines, "#/routinen"],
+  [/^#\/routinen\/neu/, () => pageRoutineForm(null), "#/routinen"],
+  [/^#\/routinen\/(\d+)\/bearbeiten$/, (m) => pageRoutineForm(Number(m[1])), "#/routinen"],
+  [/^#\/routinen\/(\d+)$/, (m) => pageRoutineDetail(Number(m[1])), "#/routinen"],
+  [/^#\/freigaben/, pageOutbox, "#/freigaben"],
+  [/^#\/laeufe$/, pageRuns, "#/laeufe"],
+  [/^#\/laeufe\/(\d+)$/, (m) => pageRunDetail(Number(m[1])), "#/laeufe"],
+  [/^#\/vorlagen$/, pageTemplates, "#/vorlagen"],
+  [/^#\/vorlagen\/neu$/, () => pageTemplateForm(null), "#/vorlagen"],
+  [/^#\/vorlagen\/(\d+)$/, (m) => pageTemplateForm(Number(m[1])), "#/vorlagen"],
+  [/^#\/kontakte$/, pageContacts, "#/kontakte"],
+  [/^#\/team$/, pageTeam, "#/team"],
+  [/^#\/protokoll$/, pageAudit, "#/protokoll"],
+  [/^#\/einstellungen$/, pageSettings, "#/einstellungen"],
+];
+
+let renderSeq = 0;
+async function render(quiet) {
+  const seq = ++renderSeq;
+  if (!quiet) clearInterval(refreshTimer);
+  if (!ME || !ME.user) {
+    clearInterval(refreshTimer);
+    root.replaceChildren(authPage(ME && ME.needs_setup ? "setup" : location.hash.startsWith("#/code") ? "redeem" : "login"));
+    return;
+  }
+  const hash = location.hash.split("?")[0] === "#/freigaben" ? "#/freigaben" : location.hash;
+  const hit = ROUTES.map(([rx, fn, nav]) => [hash.match(rx) || (rx.source.includes("freigaben") && location.hash.match(rx)), fn, nav]).find((x) => x[0]);
+  const [m, fn, nav] = hit || [null, pageOverview, "#/"];
+  let content;
+  try { content = await fn(m); } catch (e) { content = h("div", { class: "card" }, h("div", { class: "err" }, e.message)); }
+  if (seq !== renderSeq) return;
+  const scroll = window.scrollY;
+  root.replaceChildren(shell(content, nav));
+  if (quiet) window.scrollTo(0, scroll);
+}
+
+async function boot() {
+  try { ME = await api("GET", "/api/me"); } catch (e) { ME = null; }
+  document.title = (ME && ME.company ? ME.company + " " : "") + "Mailassistant";
+  await render();
+}
+
+window.addEventListener("hashchange", () => render());
+boot();

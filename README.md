@@ -1,51 +1,75 @@
 # Unitpool-Mailassistant
 
-Interne Software von Unitpool für Routine-Mails: Claude legt Routinen an und schreibt, feste Skripte führen sie schnell und zuverlässig aus. Übersicht über alle Routinen, Läufe, Freigaben und Mitarbeiter.
+Interne Software von Unitpool für Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus. Alles ist in einer übersichtlichen Weboberfläche: Routinen, Läufe, Freigaben, Vorlagen, Kontakte, Team und Protokoll.
 
-Status: **Planung**, noch kein Code.
+Version 0.1: Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett. Die Anbindung an Microsoft 365 ist eingebaut, aber noch nicht mit einem echten Postfach getestet.
 
-## Grundidee
+## Starten
 
-- Ein Mitarbeiter schreibt in normaler Sprache, z. B. „Erinnere alle, die seit 3 Wochen nicht geantwortet haben, mit Vorlage Erinnerung-Angebot“.
-- Claude macht daraus eine Routine (wen, wann, Vorlage, Grenzen) und zeigt eine Vorschau. Der Mitarbeiter bestätigt.
-- Die Routine läuft danach ohne KI als Skript: Fälle finden, Platzhalter (Namen, Daten, Betreff) in die Vorlage setzen, Entwurf anlegen oder senden.
-- Claude nur dort, wo Urteil nötig ist: Routine aus Sprache bauen, Antworten einordnen (echte Antwort oder Abwesenheitsnotiz), auf Wunsch eine persönliche Zeile.
+Du brauchst nur Python 3.9 oder neuer, ohne Zusatzpakete.
 
-## Aufbau
+```
+python -m unitpool_mail
+```
 
-- Web-App auf einem Server in Deutschland (Docker), im Browser für alle Mitarbeiter.
-- Backend: Python + FastAPI, Zeitplaner, SQLite (später PostgreSQL bei Bedarf).
-- DIN-5008-Technik (Layout, Datum, Beträge, Anrede) aus dem bisherigen Mail-Plugin übernommen.
-- Oberfläche: React + Tailwind, auch am Handy nutzbar.
-- Mail über Microsoft Graph (Lesen, Entwürfe im Outlook-Entwurfsordner, Senden), keine Mail-Passwörter in der Software.
-- Claude über die Anthropic-API; zusätzlich MCP-Schnittstelle für Claude Code / Claude Desktop.
+Danach im Browser `http://localhost:8080` öffnen.
 
-## Funktionen
+- Beim ersten Start zeigt das Fenster einen **Einrichtungs-Code**. Mit diesem Code legst du das erste Admin-Konto an.
+- Ohne weitere Einstellungen läuft die Software mit **Demo-Daten**: Das Postfach ist simuliert, es wird nichts verschickt.
+- Der **Testmodus** ist am Anfang an. Jede Mail geht dann an die Testadresse aus den Einstellungen, nicht an Kunden.
 
-1. Übersicht: laufende Routinen, nächste Läufe, heute versendet, offene Freigaben, Fehler, wer was beantragt hat.
-2. Routinen: Auslöser (Zeitplan/von Hand), Suche (z. B. „gesendet vor 21 Tagen, keine Antwort“, Filter, Ausschlüsse), Vorlage, Modus (Entwurf zur Freigabe / autonom), Grenzen (pro Tag, Domains, Sendezeiten).
-3. Vorlagen mit Platzhaltern wie `{{vorname}}`, `{{gesendet_am}}`, `{{betreff}}`, DIN-Prüfung und Live-Vorschau.
-4. Läufe: Protokoll je Lauf (gefunden, übersprungen mit Grund, versendet).
-5. Freigabe-Liste: einzeln oder gesammelt freigeben, bearbeiten, verwerfen.
-6. Zugänge für 4 Mitarbeiter: Einladung per Einmal-Code, Rollen Admin / Mitarbeiter / Leser. Autonomes Senden schaltet nur der Admin frei.
-7. Sicherheit: Not-Aus, unveränderliches Protokoll, nie doppelt erinnern, Stopp bei Antwort, Testmodus (alles an sich selbst).
+## So funktioniert es
 
-## Erinnerungs-Erkennung (Skript)
+1. **Vorlage:** Ein fester Text mit Platzhaltern wie `{{vorname}}`, `{{gesendet_am}}` oder `{{betreff}}`. Anrede, Gruß, Signatur und das DIN-5008-Layout setzt die Software selbst.
+2. **Routine:** Legt fest, was erledigt wird, zum Beispiel: "21 Tage keine Antwort, Mo–Fr um 9:00 Uhr, zur Freigabe, höchstens 20 pro Tag". Anlegen kannst du sie per Formular oder mit einem Satz an Claude.
+3. **Lauf:** Ein festes Skript sucht die Fälle. Es überspringt alles, wo jemand geantwortet hat, wo nur eine Abwesenheitsnotiz kam, wo die Adresse intern oder ausgeschlossen ist oder wo schon erinnert wurde. Danach erzeugt es die Mails.
+4. **Freigabe:** Mails einzeln oder gesammelt senden, als Entwurf im Postfach ablegen oder verwerfen. Im Modus "autonom", den nur ein Admin einschalten darf, gehen sie ohne Freigabe raus.
+5. **Sicherheit:**
+   - Der Not-Aus stoppt alles sofort.
+   - Tageslimits gelten pro Routine und insgesamt.
+   - Jeder Gesprächsverlauf wird höchstens einmal erinnert.
+   - Das Protokoll ist unveränderlich.
 
-Gesendete Mails 21–60 Tage alt; je Verlauf prüfen: Antwort des Empfängers danach? Nur Abwesenheitsnotiz? Intern oder ausgeschlossen? Schon erinnert? Nur wenn alles passt, ist es ein Treffer. Graph-Anfragen gebündelt.
+Rollen:
+- **Admin:** darf alles.
+- **Mitarbeiter:** legt eigene Routinen an und gibt deren Mails frei.
+- **Leser:** schaut nur zu.
 
-## Phasen
+Neue Mitarbeiter bekommen einen Zugangscode aus dem Bereich **Team**. Jeder Code gilt einmal und 7 Tage.
 
-0. Klären + App-Registrierung bei Microsoft
-1. Fundament: Server, Anmeldung, gesendete Mails lesen
-2. Vorlagen: DIN-Technik, Platzhalter, Vorschau
-3. Erinnerungs-Routine mit Freigabe-Liste und Testmodus (ab hier nutzbar)
-4. Übersicht, Läufe, Rollen, Not-Aus
-5. Claude als Operator (Chat in der App, MCP)
-6. Autonomer Modus, Zeitplaner, Tageszusammenfassung
-7. Härtung: Tests, Backups, Überwachung, DSGVO (AVV mit Anthropic und Hoster)
+## Konfiguration (Umgebungsvariablen)
 
-## Offen
+| Variable | Bedeutung |
+|---|---|
+| `UNITPOOL_PORT`, `UNITPOOL_HOST` | Adresse, Standard: `127.0.0.1:8080`. Für den Server `0.0.0.0` setzen und einen HTTPS-Proxy davorschalten. |
+| `UNITPOOL_HTTPS=1` | Cookies nur über HTTPS (auf dem Server setzen) |
+| `UNITPOOL_DATA` | Ordner für die Datenbank, Standard: `./data` |
+| `UNITPOOL_PROVIDER` | `demo` (Standard) oder `graph` für Microsoft 365 |
+| `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET` | Zugang zu Microsoft 365 (siehe unten) |
+| `ANTHROPIC_API_KEY` | Zugang für den Claude-Assistenten, dazu `pip install anthropic` |
+| `UNITPOOL_CLAUDE_MODEL` | Standard: `claude-opus-5-5` |
 
-- Nutzt Unitpool Microsoft 365 mit eigener Domain? (sonst IMAP/SMTP statt Graph)
-- Hosting: Server in Deutschland oder Rechner im Büro
+Geheimnisse stehen nur in diesen Variablen, nie in der Datenbank und nie im Repo.
+
+## Microsoft 365 anbinden
+
+1. Im Entra Admin Center unter **App-Registrierungen** eine neue App anlegen, zum Beispiel "Unitpool-Mailassistant".
+2. Unter **API-Berechtigungen** "Microsoft Graph" wählen, dann **Anwendungsberechtigungen**: `Mail.ReadWrite` und `Mail.Send`. Danach die **Administratorzustimmung** erteilen.
+3. Unter **Zertifikate & Geheimnisse** einen geheimen Clientschlüssel anlegen. Mandanten-ID, Anwendungs-ID und den Schlüssel als Umgebungsvariablen setzen und `UNITPOOL_PROVIDER=graph` setzen.
+4. **Wichtig:** Ohne Einschränkung dürfte die App alle Postfächer der Firma lesen. Deshalb mit einer [Application Access Policy](https://learn.microsoft.com/graph/auth-limit-mailbox-access) (Exchange Online) auf die Postfächer der Mitarbeiter begrenzen.
+5. In der Software unter **Team** jedem Konto sein Postfach zuordnen. Unter **Einstellungen** die interne Domain eintragen, zum Beispiel `unitpool.de`.
+
+Erinnerungen gehen als **Antwort im selben Verlauf** raus. Der Kunde sieht also den Zusammenhang, und die Mail landet in "Gesendete Elemente".
+
+## Tests
+
+```
+python -m unittest discover -s tests
+```
+
+## Nächste Schritte
+
+- Test mit einem echten Microsoft-365-Postfach.
+- MCP-Schnittstelle, damit Claude Code und Claude Desktop die Software direkt bedienen können.
+- Weitere Routine-Arten, zum Beispiel Termin-Erinnerungen oder Nachfassen nach Angeboten mit Frist.
+- Docker-Paket und Anleitung für den Server.

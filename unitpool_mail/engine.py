@@ -1,0 +1,464 @@
+"""Routinen: unbeantwortete Mails finden, Erinnerungen erzeugen, Freigaben, Versand, Zeitplan.
+Alles hier ist festes Skript ohne KI: gleiche Daten ergeben immer dasselbe Ergebnis."""
+import json
+import threading
+import time
+from datetime import datetime, timedelta
+
+from . import compose, config, db, providers
+
+KINDS = {"no_reply": "Erinnerung bei fehlender Antwort"}
+MODES = {"review": "Entwurf zur Freigabe", "draft": "Entwurf in Outlook ablegen", "auto": "Autonom senden"}
+DEFAULT_PARAMS = {"days": 21, "max_age_days": 60, "only_domains": [], "exclude_domains": [],
+                  "exclude_emails": [], "subject_contains": "", "subject_excludes": ""}
+OPEN = ("pending", "approved")          # Outbox-Einträge, die noch warten
+BLOCKING = ("pending", "approved", "sent", "draft", "discarded")   # danach nie wieder erinnern
+WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+_running = set()
+_run_lock = threading.Lock()
+
+
+class RoutineError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- Hilfen
+def norm_list(v):
+    if isinstance(v, str):
+        v = v.replace(";", ",").replace("\n", ",").split(",")
+    return [s.strip().lower().lstrip("@") for s in (v or []) if s and s.strip()]
+
+
+def clean_params(p):
+    out = dict(DEFAULT_PARAMS)
+    p = p or {}
+    try:
+        out["days"] = max(1, min(int(p.get("days", 21)), 365))
+        out["max_age_days"] = max(out["days"] + 1, min(int(p.get("max_age_days", 60)), 730))
+    except (TypeError, ValueError):
+        raise RoutineError("Tage müssen Zahlen sein.")
+    for k in ("only_domains", "exclude_domains", "exclude_emails"):
+        out[k] = norm_list(p.get(k))
+    for k in ("subject_contains", "subject_excludes"):
+        out[k] = (p.get(k) or "").strip()
+    return out
+
+
+def clean_schedule(s):
+    if not s:
+        return None
+    days = sorted({int(d) for d in s.get("days", []) if str(d).isdigit() and 0 <= int(d) <= 6})
+    t = (s.get("time") or "09:00").strip()
+    try:
+        hh, mm = [int(x) for x in t.split(":")]
+        assert 0 <= hh < 24 and 0 <= mm < 60
+    except (ValueError, AssertionError):
+        raise RoutineError("Uhrzeit bitte als HH:MM angeben.")
+    if not days:
+        return None
+    return {"days": days, "time": "%02d:%02d" % (hh, mm)}
+
+
+def next_run(schedule, after=None):
+    if not schedule:
+        return None
+    base = datetime.fromtimestamp(after or time.time())
+    hh, mm = [int(x) for x in schedule["time"].split(":")]
+    for i in range(0, 8):
+        d = (base + timedelta(days=i)).replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if d.weekday() in schedule["days"] and d > base:
+            return int(d.timestamp())
+    return None
+
+
+def schedule_label(s):
+    if not s:
+        return "nur von Hand"
+    days = s["days"]
+    if days == [0, 1, 2, 3, 4]:
+        d = "Mo–Fr"
+    elif len(days) == 7:
+        d = "täglich"
+    else:
+        d = ", ".join(WEEKDAYS[i] for i in days)
+    return "%s um %s Uhr" % (d, s["time"])
+
+
+def domain(email):
+    return (email or "").rsplit("@", 1)[-1].lower()
+
+
+def start_of_day():
+    return int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+
+
+def routine_row(r):
+    if not r:
+        return None
+    r = dict(r)
+    r["params"] = json.loads(r["params"] or "{}")
+    r["schedule"] = json.loads(r["schedule"]) if r["schedule"] else None
+    r["schedule_label"] = schedule_label(r["schedule"])
+    r["mode_label"] = MODES.get(r["mode"], r["mode"])
+    r["kind_label"] = KINDS.get(r["kind"], r["kind"])
+    return r
+
+
+def get_routine(rid):
+    return routine_row(db.one("SELECT * FROM routines WHERE id=?", (rid,)))
+
+
+# ---------------------------------------------------------------- Routinen anlegen/ändern
+def save_routine(data, user, rid=None):
+    name = (data.get("name") or "").strip()
+    if not name:
+        raise RoutineError("Die Routine braucht einen Namen.")
+    kind = data.get("kind") or "no_reply"
+    if kind not in KINDS:
+        raise RoutineError("Unbekannte Art.")
+    tpl = db.one("SELECT id FROM templates WHERE id=?", (data.get("template_id"),))
+    if not tpl:
+        raise RoutineError("Bitte eine Vorlage wählen.")
+    mode = data.get("mode") or "review"
+    if mode not in MODES:
+        raise RoutineError("Unbekannter Modus.")
+    if mode == "auto" and user["role"] != "admin":
+        raise RoutineError("Autonom senden darf nur ein Admin einschalten.")
+    params = clean_params(data.get("params"))
+    sched = clean_schedule(data.get("schedule"))
+    try:
+        limit = max(1, min(int(data.get("daily_limit") or 20), 500))
+    except (TypeError, ValueError):
+        raise RoutineError("Tageslimit muss eine Zahl sein.")
+    mailbox = (data.get("mailbox") or user.get("mailbox") or user["email"]).strip().lower()
+    if user["role"] != "admin" and mailbox != (user.get("mailbox") or user["email"]).lower():
+        raise RoutineError("Mitarbeiter können nur ihr eigenes Postfach verwenden.")
+    nr = next_run(sched)
+    approved = user["id"] if mode == "auto" else None
+    if rid:
+        old = get_routine(rid)
+        if not old:
+            raise RoutineError("Routine nicht gefunden.")
+        if user["role"] != "admin" and old["created_by"] != user["id"]:
+            raise RoutineError("Nur eigene Routinen können geändert werden.")
+        db.x("UPDATE routines SET name=?, kind=?, params=?, template_id=?, mode=?, schedule=?, daily_limit=?, "
+             "mailbox=?, approved_by=?, updated=?, next_run=? WHERE id=?",
+             (name, kind, json.dumps(params), tpl["id"], mode, json.dumps(sched) if sched else None, limit,
+              mailbox, approved, db.now(), nr if old["status"] == "active" else None, rid))
+        db.audit(user, "Routine geändert", "%s (%s)" % (name, MODES[mode]))
+    else:
+        rid = db.x("INSERT INTO routines(name, kind, params, template_id, mode, schedule, daily_limit, status, "
+                   "mailbox, created_by, approved_by, created, updated, next_run) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (name, kind, json.dumps(params), tpl["id"], mode, json.dumps(sched) if sched else None, limit,
+                    "active", mailbox, user["id"], approved, db.now(), db.now(), nr))
+        db.audit(user, "Routine angelegt", "%s (%s, %s)" % (name, MODES[mode], schedule_label(sched)))
+    return get_routine(rid)
+
+
+def set_status(rid, status, user):
+    r = get_routine(rid)
+    if not r:
+        raise RoutineError("Routine nicht gefunden.")
+    if user["role"] != "admin" and r["created_by"] != user["id"]:
+        raise RoutineError("Nur eigene Routinen.")
+    db.x("UPDATE routines SET status=?, next_run=? WHERE id=?",
+         (status, next_run(r["schedule"]) if status == "active" else None, rid))
+    db.audit(user, "Routine " + ("fortgesetzt" if status == "active" else "pausiert"), r["name"])
+
+
+def delete_routine(rid, user):
+    r = get_routine(rid)
+    if not r:
+        raise RoutineError("Routine nicht gefunden.")
+    if user["role"] != "admin" and r["created_by"] != user["id"]:
+        raise RoutineError("Nur eigene Routinen.")
+    db.x("UPDATE outbox SET status='discarded', error='Routine gelöscht' WHERE routine_id=? AND status='pending'", (rid,))
+    db.x("UPDATE routines SET status='deleted', next_run=NULL WHERE id=?", (rid,))
+    db.audit(user, "Routine gelöscht", r["name"])
+
+
+# ---------------------------------------------------------------- Erkennung
+def find_no_reply(routine, now=None, provider=None):
+    """Feste Regeln: gesendet vor >= days Tagen (höchstens max_age_days), keine echte Antwort,
+    keine spätere eigene Mail im Verlauf, nicht intern, nicht ausgeschlossen, noch nie erinnert."""
+    p = providers.get() if provider is None else provider
+    now = now or time.time()
+    prm = routine["params"]
+    mailbox = routine["mailbox"]
+    internal = set(norm_list(db.setting("internal_domains"))) | {domain(mailbox)}
+    blocked_contacts = {r["email"].lower() for r in db.q("SELECT email FROM contacts WHERE no_reminders=1")}
+    sent = p.sent(mailbox, int(now - prm["max_age_days"] * 86400), int(now - prm["days"] * 86400))
+    latest = {}
+    for m in sent:
+        if m["conversation_id"] and (m["conversation_id"] not in latest or m["at"] > latest[m["conversation_id"]]["at"]):
+            latest[m["conversation_id"]] = m
+    hits, skipped = [], []
+    for m in sorted(latest.values(), key=lambda m: m["at"]):
+        subj = m["subject"] or ""
+        ext = [(n, e) for n, e in m["to"] if e and domain(e) not in internal]
+
+        def skip(reason):
+            skipped.append({"to": ", ".join(e for _, e in m["to"]), "subject": subj, "reason": reason})
+
+        if not ext:
+            skip("nur interne Empfänger")
+            continue
+        if prm["only_domains"] and not any(domain(e) in prm["only_domains"] for _, e in ext):
+            skip("Domain nicht in der Auswahl")
+            continue
+        ext = [(n, e) for n, e in ext if domain(e) not in prm["exclude_domains"]
+               and e not in prm["exclude_emails"] and e not in blocked_contacts]
+        if not ext:
+            skip("Empfänger ausgeschlossen")
+            continue
+        if prm["subject_contains"] and prm["subject_contains"].lower() not in subj.lower():
+            skip("Betreff passt nicht zum Filter")
+            continue
+        if prm["subject_excludes"] and prm["subject_excludes"].lower() in subj.lower():
+            skip("Betreff ausgeschlossen")
+            continue
+        if db.one("SELECT id FROM outbox WHERE conversation_id=? AND status IN (%s)"
+                  % ",".join("?" * len(BLOCKING)), (m["conversation_id"],) + BLOCKING):
+            skip("schon erinnert oder verworfen")
+            continue
+        later = [t for t in p.thread(mailbox, m["conversation_id"]) if t["at"] > m["at"] and t["id"] != m["id"]]
+        if any(t["direction"] == "in" and not t["auto"] for t in later):
+            skip("hat geantwortet")
+            continue
+        if any(t["direction"] == "out" for t in later):
+            skip("später schon nachgefasst")
+            continue
+        hits.append({"message": m, "to": ext})
+    return hits, skipped
+
+
+# ---------------------------------------------------------------- Läufe
+def sent_today(routine_id=None):
+    sql = "SELECT COUNT(*) AS n FROM outbox WHERE status IN ('sent','draft','pending','approved') AND created>=?"
+    args = [start_of_day()]
+    if routine_id:
+        sql += " AND routine_id=?"
+        args.append(routine_id)
+    return db.one(sql, args)["n"]
+
+
+def sender_name(mailbox):
+    u = db.one("SELECT name FROM users WHERE mailbox=? OR email=?", (mailbox, mailbox))
+    return u["name"] if u else ""
+
+
+def build_mail(routine, hit, template, settings, now=None):
+    m = hit["message"]
+    fields, contact = compose.fields_for(hit["to"], m["subject"], m["at"], sender_name(routine["mailbox"]), now)
+    r = compose.render(template, fields, contact, many=len(hit["to"]) > 1,
+                       sender_name=fields["absender"], settings=settings)
+    r["to"] = hit["to"]
+    return r
+
+
+def preview(routine, provider=None):
+    """Trockenlauf: zeigt Treffer und erste Mail, ohne etwas anzulegen."""
+    tpl = db.one("SELECT * FROM templates WHERE id=?", (routine["template_id"],))
+    hits, skipped = find_no_reply(routine, provider=provider)
+    s = db.settings()
+    sample = None
+    items = []
+    for h in hits:
+        entry = {"to": ", ".join(e for _, e in h["to"]), "subject": h["message"]["subject"],
+                 "sent_at": h["message"]["at"]}
+        try:
+            mail = build_mail(routine, h, tpl, s)
+            sample = sample or mail
+        except compose.TemplateError as e:
+            entry["error"] = str(e)
+        items.append(entry)
+    return {"hits": items, "skipped": skipped, "sample": sample}
+
+
+def run_routine(rid, started_by="Zeitplan", user=None, provider=None, now=None):
+    with _run_lock:
+        if rid in _running:
+            raise RoutineError("Die Routine läuft gerade schon.")
+        _running.add(rid)
+    try:
+        return _run(rid, started_by, user, provider, now)
+    finally:
+        with _run_lock:
+            _running.discard(rid)
+
+
+def _run(rid, started_by, user, provider, now):
+    routine = get_routine(rid)
+    if not routine or routine["status"] == "deleted":
+        raise RoutineError("Routine nicht gefunden.")
+    s = db.settings()
+    run_id = db.x("INSERT INTO runs(routine_id, started_by, started, status) VALUES(?,?,?,?)",
+                  (rid, started_by, db.now(), "running"))
+    log = []
+    counts = {"found": 0, "skipped": 0, "queued": 0, "sent": 0}
+
+    def finish(status, error=None):
+        db.x("UPDATE runs SET finished=?, status=?, found=?, skipped=?, queued=?, sent=?, log=?, error=? WHERE id=?",
+             (db.now(), status, counts["found"], counts["skipped"], counts["queued"], counts["sent"],
+              json.dumps(log, ensure_ascii=False), error, run_id))
+        db.x("UPDATE routines SET last_run=?, next_run=? WHERE id=?",
+             (db.now(), next_run(routine["schedule"]) if routine["status"] == "active" else None, rid))
+        return db.one("SELECT * FROM runs WHERE id=?", (run_id,))
+
+    if s["kill_switch"] == "1":
+        log.append({"result": "gestoppt", "reason": "Not-Aus ist aktiv"})
+        return finish("stopped", "Not-Aus ist aktiv")
+    try:
+        tpl = db.one("SELECT * FROM templates WHERE id=?", (routine["template_id"],))
+        if not tpl:
+            raise RoutineError("Die Vorlage dieser Routine gibt es nicht mehr.")
+        hits, skipped = find_no_reply(routine, now=now, provider=provider)
+        counts["found"] = len(hits)
+        for sk in skipped:
+            log.append(dict(sk, result="übersprungen"))
+        counts["skipped"] = len(skipped)
+        room = min(routine["daily_limit"] - sent_today(rid), int(s["global_daily_limit"] or 50) - sent_today())
+        for h in hits:
+            m = h["message"]
+            entry = {"to": ", ".join(e for _, e in h["to"]), "subject": m["subject"]}
+            if room <= 0:
+                log.append(dict(entry, result="übersprungen", reason="Tageslimit erreicht"))
+                counts["skipped"] += 1
+                continue
+            try:
+                mail = build_mail(routine, h, tpl, s, now)
+            except compose.TemplateError as e:
+                log.append(dict(entry, result="Fehler", reason=str(e)))
+                counts["skipped"] += 1
+                continue
+            oid = db.x("INSERT INTO outbox(run_id, routine_id, mailbox, conversation_id, message_id, to_json, to_label, "
+                       "subject, plain, html, fixes, status, created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (run_id, rid, routine["mailbox"], m["conversation_id"], m["id"], json.dumps(mail["to"]),
+                        entry["to"], mail["subject"], mail["plain"], mail["html"],
+                        json.dumps(mail["fixes"] + mail["warnings"], ensure_ascii=False), "pending", db.now()))
+            room -= 1
+            if routine["mode"] == "auto" and routine["approved_by"]:
+                res = deliver(oid, None, action="send", provider=provider)
+                ok = res["status"] == "sent"
+                counts["sent"] += 1 if ok else 0
+                log.append(dict(entry, result="gesendet" if ok else "Fehler", reason=res.get("error") or ""))
+            elif routine["mode"] == "draft":
+                res = deliver(oid, None, action="draft", provider=provider)
+                ok = res["status"] == "draft"
+                counts["queued"] += 1 if ok else 0
+                log.append(dict(entry, result="Entwurf im Postfach" if ok else "Fehler", reason=res.get("error") or ""))
+            else:
+                counts["queued"] += 1
+                log.append(dict(entry, result="zur Freigabe"))
+        return finish("done")
+    except (RoutineError, providers.ProviderError) as e:
+        log.append({"result": "Fehler", "reason": str(e)})
+        return finish("error", str(e))
+    except Exception as e:   # Lauf darf nie hängen bleiben
+        log.append({"result": "Fehler", "reason": "Interner Fehler: %s" % e})
+        return finish("error", "Interner Fehler: %s" % e)
+
+
+# ---------------------------------------------------------------- Freigabe und Versand
+def outbox_item(oid):
+    o = db.one("SELECT * FROM outbox WHERE id=?", (oid,))
+    if o:
+        o["to"] = json.loads(o.pop("to_json") or "[]")
+        o["fixes"] = json.loads(o["fixes"] or "[]")
+    return o
+
+
+def may_decide(o, user):
+    if user is None or user["role"] == "admin":
+        return True
+    if user["role"] != "staff":
+        return False
+    r = db.one("SELECT created_by FROM routines WHERE id=?", (o["routine_id"],))
+    return bool(r and r["created_by"] == user["id"])
+
+
+def deliver(oid, user, action="send", provider=None):
+    """action: send | draft. user None = Routine im autonomen Modus."""
+    p = providers.get() if provider is None else provider
+    o = outbox_item(oid)
+    if not o:
+        raise RoutineError("Eintrag nicht gefunden.")
+    if o["status"] not in OPEN:
+        raise RoutineError("Dieser Eintrag ist schon erledigt (%s)." % o["status"])
+    if not may_decide(o, user):
+        raise RoutineError("Keine Berechtigung für diesen Eintrag.")
+    s = db.settings()
+    if s["kill_switch"] == "1":
+        raise RoutineError("Not-Aus ist aktiv. Es wird nichts verschickt.")
+    if action == "send" and s["test_mode"] == "1" and not (s["test_address"] or "").strip():
+        raise RoutineError("Testmodus ist an, aber keine Testadresse eingetragen (Einstellungen).")
+    mail = {"to": o["to"], "subject": o["subject"], "html": o["html"], "plain": o["plain"]}
+    who = user or {"name": "Routine (autonom)"}
+    name = sender_name(o["mailbox"])
+    try:
+        if action == "draft":
+            p.draft_reply(o["mailbox"], o["message_id"], mail, name)
+            status, note = "draft", "Entwurf im Postfach abgelegt"
+        elif s["test_mode"] == "1":
+            test = (s["test_address"] or "").strip()
+            if not test:
+                raise RoutineError("Testmodus ist an, aber keine Testadresse eingetragen (Einstellungen).")
+            tmail = dict(mail, to=[("Test", test)], subject="[TEST an %s] %s" % (o["to_label"], mail["subject"]))
+            p.send_new(o["mailbox"], tmail, name)
+            status, note = "sent", "Testmodus: an %s statt an %s" % (test, o["to_label"])
+        else:
+            p.send_reply(o["mailbox"], o["message_id"], mail, name)
+            status, note = "sent", "gesendet an %s" % o["to_label"]
+        db.x("UPDATE outbox SET status=?, decided_by=?, decided_at=?, sent_at=?, error=? WHERE id=?",
+             (status, (user or {}).get("id"), db.now(), db.now() if status == "sent" else None, note, oid))
+        db.audit(who, "Mail " + ("als Entwurf abgelegt" if status == "draft" else "verschickt"),
+                 "%s – %s (%s)" % (o["to_label"], o["subject"], note))
+    except (providers.ProviderError, RoutineError) as e:
+        db.x("UPDATE outbox SET status='error', error=? WHERE id=?", (str(e), oid))
+        db.audit(who, "Versand fehlgeschlagen", "%s – %s" % (o["to_label"], e))
+    return outbox_item(oid)
+
+
+def discard(oid, user):
+    o = outbox_item(oid)
+    if not o or o["status"] not in OPEN:
+        raise RoutineError("Eintrag nicht gefunden oder schon erledigt.")
+    if not may_decide(o, user):
+        raise RoutineError("Keine Berechtigung für diesen Eintrag.")
+    db.x("UPDATE outbox SET status='discarded', decided_by=?, decided_at=? WHERE id=?", (user["id"], db.now(), oid))
+    db.audit(user, "Erinnerung verworfen", "%s – %s" % (o["to_label"], o["subject"]))
+    return outbox_item(oid)
+
+
+def retry(oid, user):
+    o = outbox_item(oid)
+    if not o or o["status"] != "error":
+        raise RoutineError("Nur fehlgeschlagene Einträge lassen sich erneut versuchen.")
+    db.x("UPDATE outbox SET status='pending', error=NULL WHERE id=?", (oid,))
+    return deliver(oid, user)
+
+
+# ---------------------------------------------------------------- Zeitplan
+class Scheduler(threading.Thread):
+    daemon = True
+
+    def __init__(self):
+        super().__init__(name="unitpool-scheduler")
+        self.stop_event = threading.Event()
+
+    def run(self):
+        while not self.stop_event.wait(config.SCHEDULER_SECONDS):
+            self.tick()
+
+    def tick(self, now=None):
+        now = now or db.now()
+        if db.setting("kill_switch") == "1":
+            return []
+        due = db.q("SELECT id FROM routines WHERE status='active' AND next_run IS NOT NULL AND next_run<=?", (now,))
+        done = []
+        for r in due:
+            try:
+                done.append(run_routine(r["id"], "Zeitplan"))
+            except RoutineError:
+                pass
+        return done
