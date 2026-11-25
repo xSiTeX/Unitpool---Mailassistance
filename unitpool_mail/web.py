@@ -62,6 +62,28 @@ def me(h, user, b, q):
             "pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"] if user else 0}
 
 
+@route("GET", "/api/health")
+def health(h, user, b, q):
+    return {"ok": True, "version": VERSION}
+
+
+@route("GET", "/api/keys", "viewer")
+def keys(h, user, b, q):
+    return {"keys": db.q("SELECT id, name, prefix, created, last_used FROM api_keys WHERE user_id=? AND revoked=0 "
+                         "ORDER BY id DESC", (user["id"],))}
+
+
+@route("POST", "/api/keys", "viewer")
+def key_create(h, user, b, q):
+    return auth.create_api_key(user, body_str(b, "name") or "Claude")
+
+
+@route("DELETE", r"/api/keys/(\d+)", "viewer")
+def key_delete(h, user, b, q, kid):
+    auth.revoke_api_key(user, kid)
+    return {"ok": True}
+
+
 @route("POST", "/api/setup")
 def setup(h, user, b, q):
     if not auth.needs_setup():
@@ -422,13 +444,13 @@ def user_update(h, user, b, q, uid):
 
 # ================================================================ Einstellungen, Not-Aus, Protokoll
 EDITABLE = ("company", "test_mode", "test_address", "internal_domains", "global_daily_limit", "font", "font_size",
-            "closing", "signature")
+            "closing", "signature", "digest_to", "digest_time", "digest_mailbox", "backup_keep")
 
 
 @route("GET", "/api/settings", "viewer")
 def settings_get(h, user, b, q):
     ok, info = providers.get().check()
-    return {"settings": {k: db.setting(k) for k in EDITABLE + ("kill_switch",)},
+    return {"settings": {k: db.setting(k) for k in EDITABLE + ("kill_switch", "last_backup", "last_digest")},
             "provider": {"name": providers.get().name, "label": providers.get().label, "ok": ok, "info": info},
             "assistant": dict(zip(("ok", "info"), assistant.available()))}
 
@@ -440,14 +462,40 @@ def settings_put(h, user, b, q):
         if k in b:
             v = b[k]
             v = ("1" if v else "0") if k == "test_mode" else str(v)[:4000]
-            if k == "global_daily_limit" and not v.isdigit():
-                raise ApiError("Tageslimit muss eine Zahl sein.")
+            if k in ("global_daily_limit", "backup_keep") and not v.isdigit():
+                raise ApiError("Tageslimit und Anzahl Backups müssen Zahlen sein.")
+            if k == "digest_time" and not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", v):
+                raise ApiError("Uhrzeit der Zusammenfassung bitte als HH:MM.")
             if db.setting(k) != v:
                 db.set_setting(k, v)
                 changed.append(k)
     if changed:
         db.audit(user, "Einstellungen geändert", ", ".join(changed))
     return settings_get(h, user, b, q)
+
+
+@route("POST", "/api/digest/test", "admin")
+def digest_test(h, user, b, q):
+    """Zusammenfassung sofort an die eingetragene Adresse schicken (zum Ausprobieren)."""
+    if not db.setting("digest_to").strip():
+        raise ApiError("Erst eine Adresse für die Zusammenfassung eintragen und speichern.")
+    db.set_setting("last_digest", "")
+    old = db.setting("digest_time")
+    db.set_setting("digest_time", "00:00")
+    try:
+        mail = engine.daily_digest(db.now())
+    finally:
+        db.set_setting("digest_time", old)
+    if not mail:
+        raise ApiError("Nicht verschickt (Not-Aus aktiv oder kein Absender-Postfach).")
+    return {"ok": True, "subject": mail["subject"], "plain": mail["plain"]}
+
+
+@route("POST", "/api/backup", "admin")
+def backup_now(h, user, b, q):
+    path = db.backup()
+    db.audit(user, "Backup erstellt", os.path.basename(path))
+    return {"ok": True, "file": os.path.basename(path)}
 
 
 @route("POST", "/api/killswitch", "staff")
@@ -539,8 +587,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.send(404, b"Nicht gefunden", "text/plain; charset=utf-8")
                 return
             body = {}
+            authz = self.headers.get("Authorization") or ""
+            bearer = authz[7:].strip() if authz.lower().startswith("bearer ") else None
             if method in ("POST", "PUT", "DELETE"):
-                if self.headers.get("X-Requested-With") != "unitpool":   # einfacher CSRF-Schutz
+                # CSRF-Schutz für Browser; ein API-Schlüssel wird vom Browser nie automatisch mitgeschickt
+                if not bearer and self.headers.get("X-Requested-With") != "unitpool":
                     raise ApiError("Ungültige Anfrage.", 403)
                 n = int(self.headers.get("Content-Length") or 0)
                 if n > 1_000_000:
@@ -552,7 +603,12 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError("Ungültiges JSON.")
                 if not isinstance(body, dict):
                     raise ApiError("Ungültige Anfrage.")
-            user = auth.user_for(self.token())
+            if bearer:
+                user = auth.user_for_api_key(bearer)
+                if not user:
+                    raise ApiError("API-Schlüssel ungültig oder widerrufen.", 401)
+            else:
+                user = auth.user_for(self.token())
             for m, rx, role, fn in ROUTES:
                 hit = rx.match(url.path)
                 if m == method and hit:

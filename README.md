@@ -2,7 +2,7 @@
 
 Interne Software von Unitpool für Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus. Alles ist in einer übersichtlichen Weboberfläche: Routinen, Läufe, Freigaben, Vorlagen, Kontakte, Team und Protokoll.
 
-Version 0.2: Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach.
+Version 0.3: Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett, dazu Claude-Anbindung per MCP, tägliche Zusammenfassung, Backups und Server-Paket. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach.
 
 ## Starten
 
@@ -67,9 +67,24 @@ Erinnerungen gehen als **Antwort im selben Verlauf** raus. Der Kunde sieht also 
 python -m unittest discover -s tests
 ```
 
-## Nächste Schritte
+## Claude als Operator (MCP)
 
-- Test mit einem echten Microsoft-365-Postfach (Anleitung steht bereit, Code mit nachgebauten Graph-Antworten getestet).
-- MCP-Schnittstelle, damit Claude Code und Claude Desktop die Software direkt bedienen können.
-- Weitere Routine-Arten, zum Beispiel Termin-Erinnerungen oder Nachfassen nach Angeboten mit Frist.
-- Docker-Paket und Anleitung für den Server.
+Claude Code oder Claude Desktop bedienen die Software über `unitpool_mail/mcp_server.py`. Damit kann Claude:
+- das Lagebild abrufen,
+- Routinen vorab testen, anlegen, ändern und starten,
+- Freigaben senden, als Entwurf ablegen oder verwerfen (senden erst nach ausdrücklichem Ja),
+- den Not-Aus auslösen.
+
+Den Schlüssel dafür erzeugst du unter **Einstellungen**, Bereich **Claude-Zugang**. Details stehen in [ANLEITUNG-SERVER.md](ANLEITUNG-SERVER.md).
+
+## Betrieb
+
+- **Server:** Docker mit Caddy für HTTPS. Siehe [ANLEITUNG-SERVER.md](ANLEITUNG-SERVER.md) und `.env.example`.
+- **Backups:** jede Nacht in `data/backups/`.
+- **Tageszusammenfassung:** jeden Morgen per Mail (Einstellungen).
+
+## Offen
+
+- **Mail-Anbindung:** Hat Unitpool Microsoft 365 mit eigener Domain oder private Outlook.com-Konten? Bei privaten Konten müsste sich jeder Mitarbeiter einmal mit seinem Microsoft-Konto anmelden. Diese Anmeldung ist noch nicht gebaut.
+- **Test mit einem echten Postfach.**
+- **Weitere Routine-Arten,** zum Beispiel Termin-Erinnerungen.

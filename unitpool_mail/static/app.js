@@ -637,7 +637,16 @@ async function pageSettings() {
   h("h2", { style: { marginTop: "10px" } }, "Mail-Layout"),
   h("div", { class: "inline3" }, field("Firma", inp("company", "text")), field("Schrift", inp("font", "text")), field("Schriftgröße", inp("font_size", "text"))),
   field("Gruß (Standard)", inp("closing", "text")), field("Signatur unter dem Namen", sig, "z. B. Firma, Adresse, Telefon. Nach DIN 5008 mit „-- “ abgetrennt."),
-  err, admin ? h("button", { class: "btn primary", type: "submit" }, "Speichern") : h("p", { class: "small muted" }, "Nur Admins können Einstellungen ändern."));
+  h("h2", { style: { marginTop: "10px" } }, "Tageszusammenfassung"),
+  h("p", { class: "small muted" }, "Jeden Morgen eine Mail mit offenen Freigaben, Fehlern und geplanten Läufen. Leer = aus."),
+  h("div", { class: "inline" }, field("An (Adressen, mit Komma)", inp("digest_to", "text", { placeholder: "chef@unitpool.de" })), field("Uhrzeit", inp("digest_time", "time"))),
+  field("Absender-Postfach", inp("digest_mailbox", "email", { placeholder: "leer = Postfach des Admins" })),
+  h("h2", { style: { marginTop: "10px" } }, "Backups"),
+  field("Tägliche Backups aufbewahren", inp("backup_keep", "number", { min: 1, max: 365 }), "Kopie der Datenbank jede Nacht ab 2 Uhr im Datenordner unter „backups“. Letztes Backup: " + (s.last_backup || "noch keins")),
+  err, admin ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),
+    h("button", { type: "button", class: "btn", onclick: async () => { const r = await act(() => api("POST", "/api/digest/test")); toast("Zusammenfassung verschickt: " + r.subject); } }, "Zusammenfassung jetzt testen"),
+    h("button", { type: "button", class: "btn", onclick: async () => { const r = await act(() => api("POST", "/api/backup")); toast("Backup erstellt: " + r.file); } }, "Backup jetzt"))
+    : h("p", { class: "small muted" }, "Nur Admins können Einstellungen ändern."));
   const oldPw = h("input", { type: "password", autocomplete: "current-password" });
   const newPw = h("input", { type: "password", autocomplete: "new-password", minlength: 10 });
   const pwForm = h("form", { onsubmit: async (e) => { e.preventDefault(); await act(() => api("POST", "/api/password", { old: oldPw.value, new: newPw.value }), "Passwort geändert. Bitte neu anmelden."); ME = null; render(); } },
@@ -648,7 +657,33 @@ async function pageSettings() {
       h("div", { class: "stack" },
         h("div", { class: "card" }, h("h2", {}, "Verbindungen"), status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info), status(d.assistant.ok, "Claude-Assistent", d.assistant.info),
           h("p", { class: "small muted" }, "Zugangsdaten stehen nur in der Server-Konfiguration (Umgebungsvariablen), nie in der Datenbank.")),
+        await claudeAccessCard(),
         h("div", { class: "card" }, h("h2", {}, "Mein Passwort"), pwForm))));
+}
+
+async function claudeAccessCard() {
+  const d = await api("GET", "/api/keys");
+  const out = h("div", {});
+  const name = h("input", { type: "text", value: "Claude auf meinem PC", "aria-label": "Name des Schlüssels" });
+  const make = h("button", { class: "btn primary" }, icon("plus"), "Schlüssel erzeugen");
+  make.onclick = async () => {
+    const r = await act(() => api("POST", "/api/keys", { name: name.value }));
+    const cmd = 'claude mcp add unitpool --scope user -e UNITPOOL_URL=' + location.origin + ' -e UNITPOOL_API_KEY=' + r.key + ' -- python "<Pfad zum Repo>/unitpool_mail/mcp_server.py"';
+    out.replaceChildren(h("div", { class: "card", style: { borderColor: "var(--accent)", marginTop: "12px", padding: "14px" } },
+      h("h3", {}, "Dein Schlüssel (nur jetzt sichtbar)"),
+      h("div", { class: "code-row" }, h("span", { class: "mono", style: { fontSize: "12.5px", overflowWrap: "anywhere" } }, r.key)),
+      h("p", { class: "small muted", style: { marginTop: "10px" } }, "In Claude Code einrichten (Repo auf deinem PC klonen und den Pfad einsetzen):"),
+      h("div", { class: "code-row" }, h("span", { class: "mono", style: { fontSize: "11.5px", overflowWrap: "anywhere" } }, cmd)),
+      h("div", { class: "row", style: { marginTop: "10px" } },
+        h("button", { class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(cmd); toast("Befehl kopiert"); } catch (e) { toast("Bitte markieren und kopieren.", true); } } }, "Befehl kopieren")),
+      h("p", { class: "small muted", style: { marginTop: "8px" } }, "Behandle den Schlüssel wie ein Passwort. Claude hat damit deine Rechte (" + ROLE[ME.user.role] + ").")));
+  };
+  return h("div", { class: "card" }, h("h2", {}, icon("spark"), " Claude-Zugang"),
+    h("p", { class: "small muted" }, "Mit einem persönlichen Schlüssel bedient Claude Code oder Claude Desktop diese Software: Lagebild, Routinen anlegen und starten, Freigaben, Not-Aus."),
+    d.keys.length ? h("ul", { class: "list", style: { margin: "0 -18px 10px" } }, d.keys.map((k) => h("li", {},
+      h("div", { class: "grow" }, h("div", { class: "title" }, k.name), h("div", { class: "sub" }, k.prefix, "… · erstellt ", fmtDate(k.created), " · zuletzt genutzt ", k.last_used ? fmtRel(k.last_used) : "nie")),
+      h("button", { class: "btn sm danger", onclick: async () => { if (!confirm("Schlüssel „" + k.name + "“ widerrufen? Claude verliert sofort den Zugang.")) return; await act(() => api("DELETE", "/api/keys/" + k.id), "Widerrufen"); render(); } }, "Widerrufen")))) : null,
+    h("div", { class: "row" }, name, make), out);
 }
 
 // ------------------------------------------------------------ Router

@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS invites(
   created_by INTEGER, created INTEGER, expires INTEGER, used_by INTEGER, used_at INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created INTEGER, expires INTEGER);
+CREATE TABLE IF NOT EXISTS api_keys(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, name TEXT, key_hash TEXT UNIQUE NOT NULL, prefix TEXT,
+  created INTEGER, last_used INTEGER, revoked INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS templates(
   id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, subject TEXT, salutation TEXT, body TEXT,
   closing TEXT, created_by INTEGER, updated INTEGER);
@@ -61,7 +64,33 @@ DEFAULT_SETTINGS = {
     "font_size": "11pt",
     "closing": "Freundliche Grüße",
     "signature": "",
+    "digest_to": "",             # Tageszusammenfassung an diese Adresse(n), leer = aus
+    "digest_time": "07:30",
+    "digest_mailbox": "",        # Absender-Postfach der Zusammenfassung, leer = erster Admin
+    "last_digest": "",
+    "last_backup": "",
+    "backup_keep": "14",
 }
+
+
+def backup(dest_dir=None, keep=None):
+    """Konsistente Kopie der Datenbank (SQLite-Backup-API), alte Kopien werden aufgeräumt."""
+    import sqlite3 as _s
+    dest_dir = dest_dir or os.path.join(os.path.dirname(PATH), "backups")
+    os.makedirs(dest_dir, exist_ok=True)
+    name = time.strftime("unitpool-%Y%m%d-%H%M%S.db")
+    dest = os.path.join(dest_dir, name)
+    src, dst = connect(), _s.connect(dest)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+    keep = int(keep or setting("backup_keep") or 14)
+    files = sorted(f for f in os.listdir(dest_dir) if f.startswith("unitpool-") and f.endswith(".db"))
+    for old in files[:-keep] if keep > 0 else []:
+        os.remove(os.path.join(dest_dir, old))
+    return dest
 
 
 def init(path=None):

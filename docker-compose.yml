@@ -1,0 +1,29 @@
+# Start auf dem Server:  docker compose up -d --build
+# Voraussetzung: .env mit DOMAIN=... (und später den Microsoft-Zugangsdaten), DNS-Eintrag der Domain zeigt auf den Server.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./data:/data
+    expose:
+      - "8080"
+
+  caddy:   # holt und erneuert das HTTPS-Zertifikat automatisch (Let's Encrypt)
+    image: caddy:2.8
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+volumes:
+  caddy_data:
+  caddy_config:

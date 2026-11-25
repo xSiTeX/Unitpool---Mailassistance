@@ -133,6 +133,34 @@ def user_for(token):
     return public(u)
 
 
+def create_api_key(user, name):
+    """Persönlicher Schlüssel für Claude (MCP). Hat dieselben Rechte wie das Konto. Nur einmal sichtbar."""
+    key = "upk_" + secrets.token_urlsafe(32)
+    kid = db.x("INSERT INTO api_keys(user_id, name, key_hash, prefix, created) VALUES(?,?,?,?,?)",
+               (user["id"], (name or "Claude").strip()[:60], sha(key), key[:10], db.now()))
+    db.audit(user, "API-Schlüssel erstellt", (name or "Claude").strip()[:60])
+    return {"id": kid, "key": key, "prefix": key[:10]}
+
+
+def user_for_api_key(key):
+    if not key or not key.startswith("upk_"):
+        return None
+    k = db.one("SELECT * FROM api_keys WHERE key_hash=? AND revoked=0", (sha(key),))
+    if not k:
+        return None
+    if not k["last_used"] or db.now() - k["last_used"] > 60:
+        db.x("UPDATE api_keys SET last_used=? WHERE id=?", (db.now(), k["id"]))
+    return public(db.one("SELECT * FROM users WHERE id=? AND active=1", (k["user_id"],)))
+
+
+def revoke_api_key(user, kid):
+    k = db.one("SELECT * FROM api_keys WHERE id=?", (kid,))
+    if not k or (k["user_id"] != user["id"] and user["role"] != "admin"):
+        raise AuthError("Schlüssel nicht gefunden.")
+    db.x("UPDATE api_keys SET revoked=1 WHERE id=?", (kid,))
+    db.audit(user, "API-Schlüssel widerrufen", k["name"] or "")
+
+
 def logout(token):
     if token:
         db.x("DELETE FROM sessions WHERE token_hash=?", (sha(token),))

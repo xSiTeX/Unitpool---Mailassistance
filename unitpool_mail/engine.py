@@ -438,6 +438,84 @@ def retry(oid, user):
     return deliver(oid, user)
 
 
+# ---------------------------------------------------------------- Backup und Tageszusammenfassung
+def today(now):
+    return datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+
+
+def daily_backup(now):
+    """Einmal pro Tag ab 02:00 Uhr (bzw. beim ersten Start des Tages danach)."""
+    if datetime.fromtimestamp(now).hour < 2 or db.setting("last_backup") == today(now):
+        return None
+    path = db.backup()
+    db.set_setting("last_backup", today(now))
+    return path
+
+
+def digest_due(now):
+    s = db.settings()
+    if not s["digest_to"].strip() or s["last_digest"] == today(now):
+        return False
+    try:
+        hh, mm = [int(x) for x in (s["digest_time"] or "07:30").split(":")]
+    except ValueError:
+        hh, mm = 7, 30
+    t = datetime.fromtimestamp(now)
+    return (t.hour, t.minute) >= (hh, mm)
+
+
+def digest_mail(now):
+    s = db.settings()
+    since = now - 86400
+    pending = db.q("SELECT o.to_label, o.subject, r.name AS routine FROM outbox o LEFT JOIN routines r ON r.id=o.routine_id "
+                   "WHERE o.status='pending' ORDER BY o.id LIMIT 30")
+    n_pending = db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"]
+    sent = db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='sent' AND sent_at>=?", (since,))["n"]
+    errors = db.q("SELECT to_label, error FROM outbox WHERE status='error' AND created>=?", (since,))
+    run_err = db.q("SELECT runs.error, routines.name FROM runs LEFT JOIN routines ON routines.id=runs.routine_id "
+                   "WHERE runs.status='error' AND runs.started>=?", (since,))
+    upcoming = db.q("SELECT name, next_run FROM routines WHERE status='active' AND next_run IS NOT NULL AND next_run<? "
+                    "ORDER BY next_run", (now + 86400,))
+    body = ["hier ist der Stand des Mailassistenten vom %s." % compose.ddmmyyyy(now), "",
+            "Gesendet in den letzten 24 Stunden: %d" % sent,
+            "Warten auf Freigabe: %d" % n_pending]
+    if s["kill_switch"] == "1":
+        body.append("ACHTUNG: Der Not-Aus ist aktiv. Es wird nichts verschickt.")
+    if pending:
+        body += ["", "Offene Freigaben:"] + ["- %s: %s (%s)" % (p["to_label"], p["subject"], p["routine"] or "") for p in pending]
+        if n_pending > len(pending):
+            body.append("- … und %d weitere" % (n_pending - len(pending)))
+    if errors or run_err:
+        body += ["", "Fehler:"] + ["- %s: %s" % (e["to_label"], e["error"]) for e in errors] \
+                + ["- Routine %s: %s" % (e["name"], e["error"]) for e in run_err]
+    if upcoming:
+        body += ["", "Geplant für die nächsten 24 Stunden:"] + [
+            "- %s um %s Uhr" % (u["name"], datetime.fromtimestamp(u["next_run"]).strftime("%H:%M")) for u in upcoming]
+    tpl = {"subject": "Mailassistant: %d offen, %d gesendet" % (n_pending, sent),
+           "salutation": "Guten Tag,", "body": "\n".join(body).replace("{{", "{ {"), "closing": "Viele Grüße"}
+    r = compose.render(tpl, {}, sender_name="%s Mailassistant" % (s["company"] or "Unitpool"),
+                       settings=dict(s, signature=""))
+    r["to"] = [("", a.strip()) for a in s["digest_to"].replace(";", ",").split(",") if a.strip()]
+    return r
+
+
+def daily_digest(now, provider=None):
+    if not digest_due(now) or db.setting("kill_switch") == "1":
+        return None
+    p = providers.get() if provider is None else provider
+    mailbox = db.setting("digest_mailbox").strip()
+    if not mailbox:
+        admin = db.one("SELECT mailbox, email FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1")
+        mailbox = (admin or {}).get("mailbox") or (admin or {}).get("email") or ""
+    if not mailbox:
+        return None
+    mail = digest_mail(now)
+    db.set_setting("last_digest", today(now))     # vorher setzen: bei Fehler nicht jede Minute neu versuchen
+    p.send_new(mailbox, mail, "")
+    db.audit(None, "Tageszusammenfassung verschickt", ", ".join(e for _, e in mail["to"]))
+    return mail
+
+
 # ---------------------------------------------------------------- Zeitplan
 class Scheduler(threading.Thread):
     daemon = True
@@ -452,6 +530,11 @@ class Scheduler(threading.Thread):
 
     def tick(self, now=None):
         now = now or db.now()
+        for job in (daily_backup, daily_digest):
+            try:
+                job(now)
+            except Exception as e:   # Nebenaufgaben dürfen den Zeitplan nie anhalten
+                db.audit(None, "Hintergrundaufgabe fehlgeschlagen", "%s: %s" % (job.__name__, e))
         if db.setting("kill_switch") == "1":
             return []
         due = db.q("SELECT id FROM routines WHERE status='active' AND next_run IS NOT NULL AND next_run<=?", (now,))
