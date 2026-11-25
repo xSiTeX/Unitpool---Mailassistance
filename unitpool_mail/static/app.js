@@ -1,4 +1,5 @@
-/* Unitpool-Mailassistant – Oberfläche ohne Build-Schritt.
+/* Unitpool-Umgebung (Start, Chat, Mail-Assistant, Verwaltung) – Oberfläche ohne Build-Schritt.
+   Chat-Nachrichten sind ebenfalls fremder Inhalt und werden nur als Text eingesetzt.
    Daten aus Mails sind fremder Inhalt: immer als Text einsetzen (textContent), nie als HTML.
    Mail-Vorschauen laufen in einem iframe mit sandbox (keine Skripte). */
 "use strict";
@@ -54,6 +55,9 @@ const ICONS = {
   eye: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
   send: "M22 2 11 13M22 2l-7 20-4-9-9-4z",
   shield: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z",
+  grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  chat: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z",
+  mail: "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM3 7l9 6 9-6",
 };
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
@@ -122,7 +126,7 @@ function authPage(kind) {
   const err = h("div", { class: "err", role: "alert" });
   const inputs = {};
   const inp = (name, type, label, attrs) => { inputs[name] = h("input", Object.assign({ type, name, id: "f-" + name, required: true }, attrs || {})); return field(label, inputs[name]); };
-  const brand = h("div", { class: "brand" }, h("div", { class: "brand-mark" }, "U"), h("div", {}, h("div", { class: "brand-name" }, "Unitpool"), h("div", { class: "brand-sub" }, "Mailassistant")));
+  const brand = h("div", { class: "brand" }, h("div", { class: "brand-mark" }, "U"), h("div", {}, h("div", { class: "brand-name" }, "Unitpool"), h("div", { class: "brand-sub" }, "Umgebung")));
   let title, sub, body, btn, path, switcher;
   if (kind === "setup") {
     title = "Einrichtung"; sub = "Lege das erste Admin-Konto an. Den Einrichtungs-Code zeigt das Server-Fenster beim Start.";
@@ -170,31 +174,165 @@ function authPage(kind) {
   return h("div", { class: "auth" }, h("div", { class: "card" }, brand, h("h1", {}, title), h("p", { class: "muted" }, sub), h("div", { style: { height: "14px" } }), form, switcher));
 }
 
-// ------------------------------------------------------------ Rahmen
-const NAV = [
-  ["#/", "Übersicht", "home", "viewer"], ["#/routinen", "Routinen", "repeat", "viewer"], ["#/freigaben", "Freigaben", "inbox", "viewer"],
-  ["#/laeufe", "Läufe", "list", "viewer"], ["#/vorlagen", "Vorlagen", "file", "viewer"], ["#/kontakte", "Kontakte", "book", "viewer"],
-  ["#/team", "Team", "users", "admin"], ["#/protokoll", "Protokoll", "shield", "viewer"], ["#/einstellungen", "Einstellungen", "gear", "viewer"],
+// ------------------------------------------------------------ Rahmen: Umgebung mit Apps
+const APPS = [
+  { id: "hub", label: "Start", icon: "grid", href: "#/", role: "viewer", desc: "Überblick über alles" },
+  { id: "chat", label: "Chat", icon: "chat", href: "#/chat", role: "viewer", desc: "Kanäle, Direktnachrichten und Claude" },
+  { id: "mail", label: "Mail-Assistant", icon: "mail", href: "#/mail", role: "viewer", desc: "Routinen, Erinnerungen und Freigaben" },
+  { id: "admin", label: "Verwaltung", icon: "shield", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen" },
 ];
+const SUBNAV = {
+  mail: [["#/mail", "Übersicht", "home", "viewer"], ["#/mail/routinen", "Routinen", "repeat", "viewer"], ["#/mail/freigaben", "Freigaben", "inbox", "viewer"],
+    ["#/mail/laeufe", "Läufe", "list", "viewer"], ["#/mail/vorlagen", "Vorlagen", "file", "viewer"], ["#/mail/kontakte", "Kontakte", "book", "viewer"]],
+  admin: [["#/team", "Team und Zugänge", "users", "admin"], ["#/protokoll", "Protokoll", "list", "viewer"], ["#/einstellungen", "Einstellungen", "gear", "viewer"]],
+};
+const countBadge = (n, label) => n ? h("span", { class: "count", "aria-label": n + " " + label }, n > 99 ? "99+" : n) : null;
+function appCount(id) { return id === "chat" ? countBadge(ME.unread, "ungelesen") : id === "mail" ? countBadge(ME.pending, "offen") : null; }
 
-function shell(content, active) {
-  const nav = h("nav", { class: "nav", "aria-label": "Hauptmenü" }, NAV.filter((n) => can(n[3])).map(([href, label, ic]) =>
-    h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, icon(ic), h("span", { class: "lbl" }, label),
-      href === "#/freigaben" && ME.pending ? h("span", { class: "count", "aria-label": ME.pending + " offen" }, ME.pending) : null)));
+function shell(content, active, app) {
+  const nav = h("nav", { class: "nav", "aria-label": "Apps" }, APPS.filter((a) => can(a.role)).map((a) => {
+    const on = a.id === app;
+    const link = h("a", { href: a.href, class: "app-link" + (on ? " on" : ""), "aria-current": on && active === a.href ? "page" : null },
+      icon(a.icon), h("span", { class: "lbl" }, a.label), appCount(a.id));
+    const sub = on && SUBNAV[a.id] ? h("div", { class: "subnav" }, SUBNAV[a.id].filter((n) => can(n[3])).map(([href, label, ic]) =>
+      h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, icon(ic), h("span", { class: "lbl" }, label),
+        href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null))) : null;
+    return [link, sub];
+  }));
   const kill = ME.kill_switch
     ? (can("admin") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
-    : (can("staff") ? h("button", { class: "btn sm danger", onclick: () => toggleKill(true), title: "Hält sofort alle Routinen und jeden Versand an" }, icon("stop"), "Not-Aus") : null);
+    : (can("staff") ? h("button", { class: "btn sm danger", onclick: () => toggleKill(true), title: "Hält sofort alle Routinen und jeden Mail-Versand an" }, icon("stop"), "Not-Aus") : null);
   const side = h("aside", { class: "side" },
-    h("div", { class: "brand" }, h("div", { class: "brand-mark" }, "U"), h("div", {}, h("div", { class: "brand-name" }, ME.company || "Unitpool"), h("div", { class: "brand-sub" }, "Mailassistant"))),
+    h("a", { href: "#/", class: "brand", style: { textDecoration: "none" } }, h("div", { class: "brand-mark" }, "U"), h("div", {}, h("div", { class: "brand-name" }, ME.company || "Unitpool"), h("div", { class: "brand-sub" }, "Umgebung"))),
     nav,
     h("div", { class: "side-foot" }, kill,
       h("div", { class: "who" }, h("b", {}, ME.user.name), ROLE[ME.user.role], " · ",
         h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("POST", "/api/logout"); ME = null; location.hash = "#/"; render(); } }, "Abmelden"))));
   const banners = [];
-  if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, nichts wird verschickt."));
-  if (ME.test_mode) banners.push(h("div", { class: "banner warn" }, "Testmodus: Alle Mails gehen an die Testadresse aus den Einstellungen, nicht an Kunden."));
-  if (ME.provider === "demo") banners.push(h("div", { class: "banner info" }, "Demo-Daten: Postfach und Versand sind simuliert. Microsoft 365 wird in der Server-Konfiguration angebunden."));
-  return h("div", { class: "app" }, side, h("main", { class: "main" }, banners, h("div", { class: "page" }, content)));
+  if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, keine Mail wird verschickt."));
+  if (app === "mail" && ME.test_mode) banners.push(h("div", { class: "banner warn" }, "Testmodus: Alle Mails gehen an die Testadresse aus den Einstellungen, nicht an Kunden."));
+  if (app === "mail" && ME.provider === "demo") banners.push(h("div", { class: "banner info" }, "Demo-Daten: Postfach und Versand sind simuliert. Microsoft 365 wird in der Server-Konfiguration angebunden."));
+  return h("div", { class: "app" + (app === "chat" ? " is-chat" : "") }, side, h("main", { class: "main" }, banners, h("div", { class: "page" }, content)));
+}
+
+// ------------------------------------------------------------ Start (Hub)
+async function pageHub() {
+  const d = await api("GET", "/api/hub");
+  ME.unread = d.unread; ME.pending = d.mail.pending;
+  const hour = new Date().getHours();
+  const hello = (hour < 11 ? "Guten Morgen" : hour < 18 ? "Hallo" : "Guten Abend") + ", " + ME.user.name.split(" ")[0];
+  const facts = {
+    chat: d.unread ? d.unread + " ungelesen" : "alles gelesen",
+    mail: d.mail.pending ? d.mail.pending + " warten auf Freigabe" : d.mail.active + " Routinen aktiv",
+    admin: d.team + " Personen im Team",
+  };
+  const tiles = h("div", { class: "tiles" }, APPS.filter((a) => a.id !== "hub" && can(a.role)).map((a) =>
+    h("a", { href: a.href, class: "tile" + ((a.id === "chat" && d.unread) || (a.id === "mail" && d.mail.pending) ? " hot" : "") },
+      h("div", { class: "tile-ic" }, icon(a.icon)), h("div", { class: "tile-t" }, a.label), h("div", { class: "tile-d" }, a.desc),
+      h("div", { class: "tile-f" }, facts[a.id]))),
+    h("a", { href: "#/chat/claude", class: "tile" }, h("div", { class: "tile-ic" }, icon("spark")), h("div", { class: "tile-t" }, "Claude fragen"),
+      h("div", { class: "tile-d" }, "Dein privater Chat mit Claude"), h("div", { class: "tile-f" }, ME.assistant && ME.assistant.ok ? "bereit" : "noch nicht eingerichtet")));
+  const latest = d.latest.length ? h("ul", { class: "list" }, d.latest.map((m) => h("li", {},
+    h("div", { class: "grow" }, h("a", { href: "#/chat/" + m.channel_id, class: "title" }, m.author || "?", m.bot ? " (KI)" : ""),
+      h("div", { class: "sub clip" }, m.body)), h("span", { class: "small muted" }, fmtRel(m.created)))))
+    : emptyState("Noch ruhig im Chat", "Schreib die erste Nachricht in #allgemein.", h("a", { class: "btn", href: "#/chat" }, "Zum Chat"));
+  const stat = (v, l, href) => h("a", { class: "stat", href, style: { textDecoration: "none", color: "inherit" } }, h("div", { class: "v" }, v), h("div", { class: "l" }, l));
+  scheduleRefresh(20000);
+  return h("div", {},
+    pageHead(hello, "Alles von " + (ME.company || "Unitpool") + " an einem Ort."),
+    tiles,
+    h("div", { class: "grid g2", style: { marginTop: "18px" } },
+      h("div", { class: "card flush" }, h("h2", {}, "Neu im Chat"), latest),
+      h("div", { class: "card" }, h("h2", {}, "Mail-Assistant"),
+        h("div", { class: "stats", style: { marginBottom: 0, gridTemplateColumns: "repeat(3, minmax(0, 1fr))" } }, stat(d.mail.active, "aktive Routinen", "#/mail/routinen"),
+          stat(d.mail.pending, "warten auf Freigabe", "#/mail/freigaben"), stat(d.mail.sent_week, "gesendet (7 Tage)", "#/mail/laeufe")))));
+}
+
+// ------------------------------------------------------------ Chat
+let chatState = { id: null, last: 0, timer: null };
+function stopChatPoll() { clearInterval(chatState.timer); chatState.timer = null; }
+
+async function pageChat(m) {
+  const want = m && m[1];
+  const list = await api("GET", "/api/chat");
+  let cid = null;
+  if (want === "claude") { cid = (await api("POST", "/api/chat/claude")).id; history.replaceState(null, "", "#/chat/" + cid); list.channels = (await api("GET", "/api/chat")).channels; }
+  else if (want) cid = Number(want);
+  else { const first = list.channels.find((c) => c.kind === "channel"); cid = first ? first.id : null; }
+
+  const chanLink = (c) => h("a", { href: "#/chat/" + c.id, class: "ch" + (c.id === cid ? " on" : "") + (c.unread ? " unread" : ""), "aria-current": c.id === cid ? "page" : null },
+    h("span", { class: "ch-n" }, c.kind === "channel" ? "# " + c.name : c.name), c.unread && c.id !== cid ? h("span", { class: "count" }, c.unread) : null);
+  const newChan = can("staff") ? h("button", { class: "btn sm ghost", title: "Neuen Kanal anlegen", "aria-label": "Neuen Kanal anlegen", onclick: async () => {
+    const name = prompt("Name des neuen Kanals (zum Beispiel lager oder angebote):"); if (!name) return;
+    const r = await act(() => api("POST", "/api/chat/channels", { name }), "Kanal angelegt"); location.hash = "#/chat/" + r.id; } }, icon("plus")) : null;
+  const people = h("select", { "aria-label": "Direktnachricht an", onchange: async (e) => {
+    if (!e.target.value) return; const r = await act(() => api("POST", "/api/chat/dm", { user_id: Number(e.target.value) })); location.hash = "#/chat/" + r.id; } },
+    h("option", { value: "" }, "Neue Nachricht an …"), list.people.map((p) => h("option", { value: p.id }, p.name)));
+  const claudeCh = list.channels.find((c) => c.kind === "claude");
+  const rail = h("div", { class: "chat-rail" },
+    h("a", { href: claudeCh ? "#/chat/" + claudeCh.id : "#/chat/claude", class: "ch claude" + (claudeCh && claudeCh.id === cid ? " on" : "") },
+      icon("spark"), h("span", { class: "ch-n" }, "Claude"), claudeCh && claudeCh.unread && claudeCh.id !== cid ? h("span", { class: "count" }, claudeCh.unread) : null),
+    h("div", { class: "rail-h" }, h("span", {}, "Kanäle"), newChan), list.channels.filter((c) => c.kind === "channel").map(chanLink),
+    h("div", { class: "rail-h" }, h("span", {}, "Direkt")), list.channels.filter((c) => c.kind === "dm").map(chanLink),
+    h("div", { class: "rail-pick" }, people));
+
+  if (!cid) return h("div", { class: "chat" }, rail, h("div", { class: "chat-main" }, emptyState("Kein Kanal", "Lege einen Kanal an.")));
+  const data = await api("GET", "/api/chat/" + cid + "/messages");
+  const ch = data.channel;
+  const feed = h("div", { class: "feed", role: "log", "aria-live": "polite", "aria-label": "Nachrichten" });
+  const typing = h("div", { class: "typing small muted", "aria-live": "polite" });
+  let lastDay = "", lastAuthor = null, lastAt = 0;
+  const addMsg = (msg) => {
+    const day = fmtDate(msg.created);
+    if (day !== lastDay) { feed.append(h("div", { class: "day" }, h("span", {}, day === fmtDate(Date.now() / 1000) ? "Heute" : day))); lastDay = day; lastAuthor = null; }
+    const who = (msg.author || "?") + (msg.bot ? "#bot" : "");
+    const grouped = lastAuthor === who && msg.created - lastAt < 300;
+    feed.append(h("div", { class: "msg" + (grouped ? " cont" : "") + (msg.bot ? " bot" : "") },
+      grouped ? null : h("div", { class: "msg-h" }, h("span", { class: "av" + (msg.bot ? " ai" : ""), "aria-hidden": "true" }, msg.bot ? icon("spark") : (msg.author || "?").slice(0, 1).toUpperCase()),
+        h("b", {}, msg.author || "?"), msg.bot ? h("span", { class: "badge acc" }, "KI") : null, h("span", { class: "small muted" }, fmtTime(msg.created))),
+      h("div", { class: "msg-b" }, msg.body)));
+    lastAuthor = who; lastAt = msg.created; chatState.last = Math.max(chatState.last, msg.id);
+  };
+  stopChatPoll();
+  chatState = { id: cid, last: 0, timer: null };
+  data.messages.forEach(addMsg);
+  if (!data.messages.length) feed.append(emptyState(ch.kind === "claude" ? "Frag Claude etwas" : "Noch keine Nachrichten",
+    ch.kind === "claude" ? "Zum Beispiel: Formuliere eine freundliche Erinnerung an einen Kunden. Claude sieht hier auch das Lagebild des Mail-Assistenten." : "Schreib die erste Nachricht. Mit @claude holst du Claude dazu."));
+  const setBusy = (b) => { typing.textContent = b ? "Claude schreibt …" : ""; };
+  setBusy(data.claude_busy);
+
+  const box = h("textarea", { rows: 1, placeholder: ch.kind === "claude" ? "Nachricht an Claude" : "Nachricht an " + (ch.kind === "channel" ? "#" + ch.name : ch.name) + " (@claude holt Claude dazu)", "aria-label": "Nachricht", maxlength: 4000 });
+  const grow = () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 180) + "px"; };
+  const sendBtn = h("button", { class: "btn primary", type: "submit", "aria-label": "Senden", title: "Senden (Enter)" }, icon("send"));
+  const poll = async () => {
+    if (document.hidden || chatState.id !== cid) return;
+    try {
+      const r = await api("GET", "/api/chat/" + cid + "/messages?after=" + chatState.last);
+      const atBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 80;
+      if (r.messages.length) { const e = feed.querySelector(".empty"); if (e) e.remove(); r.messages.forEach(addMsg); if (atBottom) feed.scrollTop = feed.scrollHeight; }
+      setBusy(r.claude_busy);
+    } catch (e) { /* nächster Versuch */ }
+  };
+  const form = h("form", { class: "composer", onsubmit: async (e) => {
+    e.preventDefault(); const body = box.value.trim(); if (!body) return;
+    sendBtn.disabled = true;
+    try { await api("POST", "/api/chat/" + cid + "/messages", { body }); box.value = ""; grow(); await poll(); feed.scrollTop = feed.scrollHeight; }
+    catch (ex) { toast(ex.message, true); }
+    sendBtn.disabled = false; box.focus();
+  } }, box, sendBtn);
+  box.addEventListener("input", grow);
+  box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+  chatState.timer = setInterval(poll, 3000);
+
+  const archive = ch.kind === "channel" && can("admin") ? h("button", { class: "btn sm ghost", onclick: async () => {
+    if (!confirm("Kanal #" + ch.name + " archivieren? Er verschwindet für alle aus der Liste.")) return;
+    await act(() => api("DELETE", "/api/chat/" + cid), "Archiviert"); location.hash = "#/chat"; } }, "Archivieren") : null;
+  const head = h("div", { class: "chat-head" }, h("div", { class: "grow" }, h("h1", {}, ch.kind === "channel" ? "# " + ch.name : ch.name),
+    h("div", { class: "small muted" }, ch.kind === "claude" ? "Privat. Claude liest mit, versendet aber nichts und speichert nichts." : ch.kind === "dm" ? "Direktnachricht" : ch.topic || "Team-Kanal")), archive);
+  const main = h("div", { class: "chat-main" }, head, feed, typing, form);
+  setTimeout(() => { feed.scrollTop = feed.scrollHeight; box.focus(); }, 0);
+  ME.unread = Math.max(0, (ME.unread || 0) - ((list.channels.find((c) => c.id === cid) || {}).unread || 0));
+  return h("div", { class: "chat" }, rail, main);
 }
 
 async function toggleKill(on) {
@@ -209,13 +347,13 @@ async function pageOverview() {
   const s = d.stats;
   const stat = (v, l, alert) => h("div", { class: "stat" + (alert && v ? " alert" : "") }, h("div", { class: "v" }, v), h("div", { class: "l" }, l));
   const routines = d.routines.length ? h("ul", { class: "list" }, d.routines.map((r) => h("li", {},
-    h("div", { class: "grow" }, h("a", { href: "#/routinen/" + r.id, class: "title" }, r.name),
+    h("div", { class: "grow" }, h("a", { href: "#/mail/routinen/" + r.id, class: "title" }, r.name),
       h("div", { class: "sub" }, r.schedule_label, " · von ", r.owner || "?", r.next_run ? " · nächster Lauf " + fmtRel(r.next_run) : "")),
     modeBadge(r.mode), routineBadge(r),
     can("staff") ? h("button", { class: "btn sm", disabled: r.running || ME.kill_switch, onclick: () => runNow(r.id) }, icon("play"), "Starten") : null)))
-    : emptyState("Noch keine Routine", "Lege die erste an, zum Beispiel eine Erinnerung nach 3 Wochen ohne Antwort.", can("staff") ? h("a", { class: "btn primary", href: "#/routinen/neu" }, icon("plus"), "Neue Routine") : null);
+    : emptyState("Noch keine Routine", "Lege die erste an, zum Beispiel eine Erinnerung nach 3 Wochen ohne Antwort.", can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null);
   const runs = d.runs.length ? h("ul", { class: "list" }, d.runs.map((r) => h("li", {},
-    h("div", { class: "grow" }, h("a", { href: "#/laeufe/" + r.id, class: "title" }, r.routine || "Routine"),
+    h("div", { class: "grow" }, h("a", { href: "#/mail/laeufe/" + r.id, class: "title" }, r.routine || "Routine"),
       h("div", { class: "sub" }, fmtDT(r.started), " · ", r.started_by, " · ", r.found, " gefunden, ", r.queued, " zur Freigabe, ", r.sent, " gesendet")),
     badge(RUN_STATUS, r.status))))
     : emptyState("Noch keine Läufe", "Sobald eine Routine läuft, steht sie hier.");
@@ -225,8 +363,8 @@ async function pageOverview() {
     : emptyState("Noch nichts passiert", "");
   scheduleRefresh(15000);
   return h("div", {},
-    pageHead("Übersicht", "Was läuft, was wartet, was passiert ist.",
-      can("staff") ? h("a", { class: "btn primary", href: "#/routinen/neu" }, icon("plus"), "Neue Routine") : null),
+    pageHead("Mail-Assistant", "Was läuft, was wartet, was passiert ist.",
+      can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null),
     h("div", { class: "stats" }, stat(s.active, "aktive Routinen"), stat(s.pending, "warten auf Freigabe"),
       stat(s.sent_today + " / " + s.limit, "heute gesendet (Tageslimit)"), stat(s.errors, "Fehler (7 Tage)", true)),
     h("div", { class: "grid g3" },
@@ -253,14 +391,14 @@ async function pageRoutines() {
   const d = await api("GET", "/api/routines");
   const list = d.routines.length ? h("div", { class: "card flush scroll-x" }, h("table", {},
     h("thead", {}, h("tr", {}, ["Routine", "Zeitplan", "Modus", "Status", "Letzter Lauf", "Von"].map((t) => h("th", {}, t)))),
-    h("tbody", {}, d.routines.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/routinen/" + r.id; } },
+    h("tbody", {}, d.routines.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/mail/routinen/" + r.id; } },
       h("td", {}, h("b", {}, r.name), h("div", { class: "small muted" }, "Nach ", r.params.days, " Tagen ohne Antwort · Vorlage ", r.template || "?")),
       h("td", {}, r.schedule_label), h("td", {}, modeBadge(r.mode)), h("td", {}, routineBadge(r)),
       h("td", { class: "small" }, fmtDT(r.last_run)), h("td", { class: "small" }, r.owner || "–"))))))
     : h("div", { class: "card" }, emptyState("Noch keine Routine", "Beschreib oben in einem Satz, was passieren soll, oder lege sie von Hand an."));
   return h("div", {},
     pageHead("Routinen", "Wiederkehrende Abläufe. Feste Regeln suchen die Fälle, Claude hilft beim Anlegen.",
-      can("staff") ? h("a", { class: "btn primary", href: "#/routinen/neu" }, icon("plus"), "Neue Routine") : null),
+      can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null),
     can("staff") ? claudeBox() : null, h("div", { style: { height: "16px" } }), list);
 }
 
@@ -277,7 +415,7 @@ function claudeBox() {
         sessionStorage.setItem("proposal", JSON.stringify(p));
         out.append(h("div", { class: "proposal" }, h("h3", {}, "Vorschlag: ", p.name), h("p", { class: "muted" }, p.explanation),
           p.new_template ? h("p", { class: "small" }, "Dazu wird eine neue Vorlage „", p.new_template.name, "“ angelegt.") : null,
-          h("a", { class: "btn primary", href: "#/routinen/neu?vorschlag" }, "Prüfen und übernehmen")));
+          h("a", { class: "btn primary", href: "#/mail/routinen/neu?vorschlag" }, "Prüfen und übernehmen")));
       }
     } catch (e) { out.append(h("div", { class: "err" }, e.message)); }
     btn.disabled = false; btn.replaceChildren(icon("spark"), "Vorschlag erstellen");
@@ -358,13 +496,13 @@ async function pageRoutineForm(id) {
         const data = await ensureTemplate(collect());
         const saved = await api(id ? "PUT" : "POST", id ? "/api/routines/" + id : "/api/routines", data);
         sessionStorage.removeItem("proposal"); toast(id ? "Gespeichert" : "Routine angelegt");
-        location.hash = "#/routinen/" + saved.id;
+        location.hash = "#/mail/routinen/" + saved.id;
       } catch (ex) { err.textContent = ex.message; save.disabled = false; }
     },
   },
   h("div", { class: "grid g2" },
     h("div", { class: "card" }, h("h2", {}, "Was und wen"),
-      field("Name", name), field("Vorlage", tplSel, newTemplate ? "Claude hat aus deinem Text eine Vorlage gemacht. Sie wird beim Speichern angelegt." : h("a", { href: "#/vorlagen" }, "Vorlagen bearbeiten")),
+      field("Name", name), field("Vorlage", tplSel, newTemplate ? "Claude hat aus deinem Text eine Vorlage gemacht. Sie wird beim Speichern angelegt." : h("a", { href: "#/mail/vorlagen" }, "Vorlagen bearbeiten")),
       h("div", { class: "inline" }, field("Erinnern nach (Tagen)", days, "ohne Antwort"), field("Ältere ignorieren ab (Tagen)", maxAge)),
       h("div", { class: "inline" }, field("Nur diese Domains", only), field("Domains ausschließen", excl)),
       field("Adressen ausschließen", exclMails),
@@ -376,7 +514,7 @@ async function pageRoutineForm(id) {
       h("div", { style: { height: "12px" } }),
       h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "6px" } }, "Modus"), modeWrap,
       h("div", { class: "inline" }, field("Tageslimit", limit, "höchstens so viele Mails pro Tag"), field("Postfach", mailbox, can("admin") ? "aus dem gesendet wird" : "dein eigenes Postfach")))),
-  err, h("div", { class: "row", style: { marginTop: "16px" } }, save, previewBtn, h("a", { class: "btn ghost", href: id ? "#/routinen/" + id : "#/routinen" }, "Abbrechen")),
+  err, h("div", { class: "row", style: { marginTop: "16px" } }, save, previewBtn, h("a", { class: "btn ghost", href: id ? "#/mail/routinen/" + id : "#/mail/routinen" }, "Abbrechen")),
   h("div", { style: { marginTop: "16px" } }, previewBox));
   return h("div", {}, pageHead(id ? "Routine bearbeiten" : "Neue Routine", r.explanation || "Erinnerung an alle, die auf eine gesendete Mail nicht geantwortet haben."), form);
 }
@@ -408,11 +546,11 @@ async function pageRoutineDetail(id) {
       mine ? h("button", { class: "btn primary", disabled: r.running || ME.kill_switch, onclick: () => runNow(r.id).then(() => render()) }, icon("play"), "Jetzt ausführen") : null,
       h("button", { class: "btn", onclick: async () => { previewBox.replaceChildren(h("p", { class: "muted" }, "Suche …")); try { previewBox.replaceChildren(previewView(await api("POST", "/api/routines/" + id + "/preview"))); } catch (e) { previewBox.replaceChildren(h("div", { class: "err" }, e.message)); } } }, icon("eye"), "Vorschau"),
       mine ? h("button", { class: "btn", onclick: async () => { await act(() => api("POST", "/api/routines/" + id + "/" + (r.status === "active" ? "pause" : "resume")), r.status === "active" ? "Pausiert" : "Fortgesetzt"); render(); } }, icon(r.status === "active" ? "pause" : "play"), r.status === "active" ? "Pausieren" : "Fortsetzen") : null,
-      mine ? h("a", { class: "btn", href: "#/routinen/" + id + "/bearbeiten" }, "Bearbeiten") : null,
-      mine ? h("button", { class: "btn danger", onclick: async () => { if (!confirm("Routine „" + r.name + "“ löschen? Wartende Freigaben werden verworfen.")) return; await act(() => api("DELETE", "/api/routines/" + id), "Gelöscht"); location.hash = "#/routinen"; } }, "Löschen") : null),
+      mine ? h("a", { class: "btn", href: "#/mail/routinen/" + id + "/bearbeiten" }, "Bearbeiten") : null,
+      mine ? h("button", { class: "btn danger", onclick: async () => { if (!confirm("Routine „" + r.name + "“ löschen? Wartende Freigaben werden verworfen.")) return; await act(() => api("DELETE", "/api/routines/" + id), "Gelöscht"); location.hash = "#/mail/routinen"; } }, "Löschen") : null),
     h("div", { class: "grid g3" },
       h("div", { class: "card flush" }, h("h2", {}, "Läufe"), d.runs.length ? h("ul", { class: "list" }, d.runs.map((x) => h("li", {},
-        h("div", { class: "grow" }, h("a", { href: "#/laeufe/" + x.id, class: "title" }, fmtDT(x.started)), h("div", { class: "sub" }, x.started_by, " · ", x.found, " gefunden, ", x.skipped, " übersprungen, ", x.queued, " zur Freigabe, ", x.sent, " gesendet")),
+        h("div", { class: "grow" }, h("a", { href: "#/mail/laeufe/" + x.id, class: "title" }, fmtDT(x.started)), h("div", { class: "sub" }, x.started_by, " · ", x.found, " gefunden, ", x.skipped, " übersprungen, ", x.queued, " zur Freigabe, ", x.sent, " gesendet")),
         badge(RUN_STATUS, x.status)))) : emptyState("Noch nicht gelaufen", r.next_run ? "Nächster Lauf " + fmtDT(r.next_run) : "Starte sie von Hand.")),
       h("div", { class: "card" }, h("h2", {}, "Regeln"), h("div", { class: "row", style: { marginBottom: "12px" } }, routineBadge(r), modeBadge(r.mode)),
         h("table", { class: "small" }, h("tbody", {}, rules.map(([k, v]) => h("tr", {}, h("td", { class: "muted", style: { paddingLeft: 0 } }, k), h("td", {}, String(v)))))),
@@ -466,7 +604,7 @@ async function pageOutbox() {
     h("button", { class: "btn sm danger", onclick: bulk("discard") }, "Verwerfen"), countLbl) : null;
   return h("div", {},
     pageHead("Freigaben", "Erinnerungen prüfen, bevor sie rausgehen. Klick auf einen Eintrag zeigt die Mail."),
-    h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, l]) => h("a", { href: "#/freigaben?status=" + k, class: k === status ? "on" : null, role: "tab", "aria-selected": k === status ? "true" : "false" }, l))),
+    h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, l]) => h("a", { href: "#/mail/freigaben?status=" + k, class: k === status ? "on" : null, role: "tab", "aria-selected": k === status ? "true" : "false" }, l))),
     h("div", { class: "card flush" }, toolbar, items.length ? h("ul", { class: "list" }, items) : emptyState(status === "pending" ? "Nichts wartet" : "Keine Einträge", status === "pending" ? "Neue Erinnerungen erscheinen hier nach dem nächsten Lauf." : "")));
 }
 
@@ -477,7 +615,7 @@ async function pageRuns() {
   return h("div", {}, pageHead("Läufe", "Jeder Lauf einer Routine mit Ergebnis."),
     h("div", { class: "card flush scroll-x" }, d.runs.length ? h("table", {},
       h("thead", {}, h("tr", {}, ["Gestartet", "Routine", "Von", "Gefunden", "Übersprungen", "Freigabe", "Gesendet", "Status"].map((t) => h("th", {}, t)))),
-      h("tbody", {}, d.runs.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/laeufe/" + r.id; } },
+      h("tbody", {}, d.runs.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/mail/laeufe/" + r.id; } },
         h("td", {}, fmtDT(r.started)), h("td", {}, r.routine || "–"), h("td", {}, r.started_by), h("td", {}, r.found), h("td", {}, r.skipped),
         h("td", {}, r.queued), h("td", {}, r.sent), h("td", {}, badge(RUN_STATUS, r.status)))))) : emptyState("Noch keine Läufe", "")));
 }
@@ -485,7 +623,7 @@ async function pageRuns() {
 async function pageRunDetail(id) {
   const r = await api("GET", "/api/runs/" + id);
   return h("div", {}, pageHead("Lauf vom " + fmtDT(r.started), (r.routine || "Routine") + " · gestartet von " + r.started_by,
-      h("a", { class: "btn", href: "#/routinen/" + r.routine_id }, "Zur Routine")),
+      h("a", { class: "btn", href: "#/mail/routinen/" + r.routine_id }, "Zur Routine")),
     h("div", { class: "stats" }, [[r.found, "gefunden"], [r.skipped, "übersprungen"], [r.queued, "zur Freigabe / Entwurf"], [r.sent, "gesendet"]].map(([v, l]) => h("div", { class: "stat" }, h("div", { class: "v" }, v), h("div", { class: "l" }, l)))),
     r.error ? h("div", { class: "card", style: { borderColor: "var(--bad)", marginBottom: "16px" } }, h("b", {}, "Fehler: "), r.error) : null,
     h("div", { class: "card flush scroll-x" }, h("h2", {}, "Protokoll des Laufs"), r.log.length ? h("table", {},
@@ -498,9 +636,9 @@ async function pageRunDetail(id) {
 async function pageTemplates() {
   const d = await api("GET", "/api/templates");
   return h("div", {}, pageHead("Vorlagen", "Der feste Text deiner Routine-Mails. Namen, Daten und Betreffe setzt die Software ein.",
-      can("staff") ? h("a", { class: "btn primary", href: "#/vorlagen/neu" }, icon("plus"), "Neue Vorlage") : null),
+      can("staff") ? h("a", { class: "btn primary", href: "#/mail/vorlagen/neu" }, icon("plus"), "Neue Vorlage") : null),
     h("div", { class: "card flush" }, d.templates.length ? h("ul", { class: "list" }, d.templates.map((t) => h("li", {},
-      h("div", { class: "grow" }, h("a", { href: "#/vorlagen/" + t.id, class: "title" }, t.name), h("div", { class: "sub" }, "Betreff: ", t.subject || "–", " · in ", t.used_by, " Routine(n)")),
+      h("div", { class: "grow" }, h("a", { href: "#/mail/vorlagen/" + t.id, class: "title" }, t.name), h("div", { class: "sub" }, "Betreff: ", t.subject || "–", " · in ", t.used_by, " Routine(n)")),
       h("span", { class: "small faint" }, fmtDate(t.updated))))) : emptyState("Keine Vorlagen", "")));
 }
 
@@ -539,7 +677,7 @@ async function pageTemplateForm(id) {
       e.preventDefault(); err.textContent = "";
       try {
         await api(id ? "PUT" : "POST", id ? "/api/templates/" + id : "/api/templates", { name: name.value, subject: subject.value, salutation: salutation.value, body: body.value, closing: closing.value });
-        toast("Vorlage gespeichert"); location.hash = "#/vorlagen";
+        toast("Vorlage gespeichert"); location.hash = "#/mail/vorlagen";
       } catch (ex) { err.textContent = ex.message; }
     },
   }, field("Name", name), field("Betreff", subject), field("Anrede", salutation),
@@ -547,8 +685,8 @@ async function pageTemplateForm(id) {
     h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Ohne Anrede, Gruß und Unterschrift. Platzhalter einfügen:"), chips),
   field("Gruß", closing), err,
   ro ? null : h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),
-    h("a", { class: "btn ghost", href: "#/vorlagen" }, "Abbrechen"),
-    id && !t.used_by ? h("button", { type: "button", class: "btn danger", onclick: async () => { if (!confirm("Vorlage löschen?")) return; await act(() => api("DELETE", "/api/templates/" + id), "Gelöscht"); location.hash = "#/vorlagen"; } }, "Löschen") : null));
+    h("a", { class: "btn ghost", href: "#/mail/vorlagen" }, "Abbrechen"),
+    id && !t.used_by ? h("button", { type: "button", class: "btn danger", onclick: async () => { if (!confirm("Vorlage löschen?")) return; await act(() => api("DELETE", "/api/templates/" + id), "Gelöscht"); location.hash = "#/mail/vorlagen"; } }, "Löschen") : null));
   return h("div", {}, pageHead(id ? t.name : "Neue Vorlage", "Rechts siehst du die Mail mit Beispieldaten, gesetzt nach DIN 5008."),
     h("div", { class: "grid g2" }, h("div", { class: "card" }, form), h("div", { class: "card" }, h("h2", {}, "Vorschau"), prev)));
 }
@@ -765,47 +903,52 @@ async function claudeAccessCard() {
 
 // ------------------------------------------------------------ Router
 const ROUTES = [
-  [/^#?\/?$/, pageOverview, "#/"],
-  [/^#\/routinen$/, pageRoutines, "#/routinen"],
-  [/^#\/routinen\/neu/, () => pageRoutineForm(null), "#/routinen"],
-  [/^#\/routinen\/(\d+)\/bearbeiten$/, (m) => pageRoutineForm(Number(m[1])), "#/routinen"],
-  [/^#\/routinen\/(\d+)$/, (m) => pageRoutineDetail(Number(m[1])), "#/routinen"],
-  [/^#\/freigaben/, pageOutbox, "#/freigaben"],
-  [/^#\/laeufe$/, pageRuns, "#/laeufe"],
-  [/^#\/laeufe\/(\d+)$/, (m) => pageRunDetail(Number(m[1])), "#/laeufe"],
-  [/^#\/vorlagen$/, pageTemplates, "#/vorlagen"],
-  [/^#\/vorlagen\/neu$/, () => pageTemplateForm(null), "#/vorlagen"],
-  [/^#\/vorlagen\/(\d+)$/, (m) => pageTemplateForm(Number(m[1])), "#/vorlagen"],
-  [/^#\/kontakte$/, pageContacts, "#/kontakte"],
-  [/^#\/team$/, pageTeam, "#/team"],
-  [/^#\/protokoll$/, pageAudit, "#/protokoll"],
-  [/^#\/einstellungen$/, pageSettings, "#/einstellungen"],
+  [/^#?\/?$/, pageHub, "#/", "hub"],
+  [/^#\/chat(?:\/(\w+))?$/, pageChat, "#/chat", "chat"],
+  [/^#\/mail$/, pageOverview, "#/mail", "mail"],
+  [/^#\/mail\/routinen$/, pageRoutines, "#/mail/routinen", "mail"],
+  [/^#\/mail\/routinen\/neu/, () => pageRoutineForm(null), "#/mail/routinen", "mail"],
+  [/^#\/mail\/routinen\/(\d+)\/bearbeiten$/, (m) => pageRoutineForm(Number(m[1])), "#/mail/routinen", "mail"],
+  [/^#\/mail\/routinen\/(\d+)$/, (m) => pageRoutineDetail(Number(m[1])), "#/mail/routinen", "mail"],
+  [/^#\/mail\/freigaben$/, pageOutbox, "#/mail/freigaben", "mail"],
+  [/^#\/mail\/laeufe$/, pageRuns, "#/mail/laeufe", "mail"],
+  [/^#\/mail\/laeufe\/(\d+)$/, (m) => pageRunDetail(Number(m[1])), "#/mail/laeufe", "mail"],
+  [/^#\/mail\/vorlagen$/, pageTemplates, "#/mail/vorlagen", "mail"],
+  [/^#\/mail\/vorlagen\/neu$/, () => pageTemplateForm(null), "#/mail/vorlagen", "mail"],
+  [/^#\/mail\/vorlagen\/(\d+)$/, (m) => pageTemplateForm(Number(m[1])), "#/mail/vorlagen", "mail"],
+  [/^#\/mail\/kontakte$/, pageContacts, "#/mail/kontakte", "mail"],
+  [/^#\/team$/, pageTeam, "#/team", "admin"],
+  [/^#\/protokoll$/, pageAudit, "#/protokoll", "admin"],
+  [/^#\/einstellungen$/, pageSettings, "#/einstellungen", "admin"],
 ];
+const OLD = /^#\/(routinen|freigaben|laeufe|vorlagen|kontakte)(.*)$/;   // Adressen aus Version 0.4
 
 let renderSeq = 0;
 async function render(quiet) {
   const seq = ++renderSeq;
-  if (!quiet) clearInterval(refreshTimer);
+  if (!quiet) { clearInterval(refreshTimer); stopChatPoll(); }
   if (!ME || !ME.user) {
-    clearInterval(refreshTimer);
+    clearInterval(refreshTimer); stopChatPoll();
     root.replaceChildren(authPage(ME && ME.needs_setup ? "setup" : location.hash.startsWith("#/code") ? "redeem" : location.hash.startsWith("#/admin") ? "admin" : "login"));
     const first = root.querySelector("input"); if (first) first.focus();
     return;
   }
-  const hash = location.hash.split("?")[0] === "#/freigaben" ? "#/freigaben" : location.hash;
-  const hit = ROUTES.map(([rx, fn, nav]) => [hash.match(rx) || (rx.source.includes("freigaben") && location.hash.match(rx)), fn, nav]).find((x) => x[0]);
-  const [m, fn, nav] = hit || [null, pageOverview, "#/"];
+  const old = location.hash.match(OLD);
+  if (old) { location.replace("#/mail/" + old[1] + old[2]); return; }
+  const hash = location.hash.split("?")[0];
+  const hit = ROUTES.map(([rx, fn, nav, app]) => [hash.match(rx), fn, nav, app]).find((x) => x[0]);
+  const [m, fn, nav, app] = hit || [null, pageHub, "#/", "hub"];
   let content;
   try { content = await fn(m); } catch (e) { content = h("div", { class: "card" }, h("div", { class: "err" }, e.message)); }
   if (seq !== renderSeq) return;
   const scroll = window.scrollY;
-  root.replaceChildren(shell(content, nav));
+  root.replaceChildren(shell(content, nav, app));
   if (quiet) window.scrollTo(0, scroll);
 }
 
 async function boot() {
   try { ME = await api("GET", "/api/me"); } catch (e) { ME = null; }
-  document.title = (ME && ME.company ? ME.company + " " : "") + "Mailassistant";
+  document.title = (ME && ME.company ? ME.company : "Unitpool") + " Umgebung";
   await render();
 }
 

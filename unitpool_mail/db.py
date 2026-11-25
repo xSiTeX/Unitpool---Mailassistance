@@ -110,6 +110,8 @@ def init(path=None):
             c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (k, v))
     finally:
         c.close()
+    from . import chat   # Chat-Tabellen und Kanal #allgemein
+    chat.init()
 
 
 def connect():

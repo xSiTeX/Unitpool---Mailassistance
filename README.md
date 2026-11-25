@@ -1,8 +1,14 @@
-# Unitpool-Mailassistant
+# Unitpool-Umgebung (mit Mail-Assistant)
 
-Interne Software von Unitpool für Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus. Alles ist in einer übersichtlichen Weboberfläche: Routinen, Läufe, Freigaben, Vorlagen, Kontakte, Team und Protokoll.
+Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Zugangs-ID landet jeder auf der **Startseite (Hub)** und wählt dort die App:
 
-Version 0.4: Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett, dazu Claude-Anbindung per MCP, tägliche Zusammenfassung, Backups und Server-Paket. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach.
+- **Chat:** Team-Kanäle (zum Beispiel #allgemein), Direktnachrichten und ein privater Chat mit Claude. Mit `@claude` holt man Claude in jeden Kanal. Claude im Chat sieht ein Lagebild des Mail-Assistenten (nur Zahlen und Routinen-Namen), versendet und speichert aber nichts.
+- **Mail-Assistant:** Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus: Routinen, Läufe, Freigaben, Vorlagen, Kontakte.
+- **Verwaltung:** Team und Zugangs-IDs, Protokoll, Einstellungen.
+
+Weitere Apps kommen als eigener Eintrag in `APPS` (Oberfläche) und eigenes Modul (Server) dazu.
+
+Version 0.5: Hub und Team-Chat neu. Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett, dazu Claude-Anbindung per MCP, tägliche Zusammenfassung, Backups und Server-Paket. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach. Claude im Chat braucht wie der Routine-Assistent das Paket `anthropic` und einen API-Key auf dem Server.
 
 ## Starten
 

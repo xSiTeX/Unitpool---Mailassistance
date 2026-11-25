@@ -10,7 +10,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, assistant, auth, compose, config, db, engine, providers
+from . import VERSION, assistant, auth, chat, compose, config, db, engine, providers
 
 COOKIE = "up_session"
 SETUP_TOKEN = None
@@ -50,6 +50,75 @@ def body_str(b, key, maxlen=20000):
     return v[:maxlen]
 
 
+# ================================================================ Hub und Chat
+def chat_call(fn, *a):
+    try:
+        return fn(*a)
+    except chat.ChatError as e:
+        raise ApiError(str(e), e.code)
+
+
+@route("GET", "/api/hub", "viewer")
+def hub(h, user, b, q):
+    chans = chat.channels(user)
+    latest = db.q("""SELECT m.id, m.channel_id, m.author, m.body, m.created, m.bot FROM messages m
+                     JOIN channels c ON c.id=m.channel_id WHERE c.kind='channel' AND c.archived=0
+                     ORDER BY m.id DESC LIMIT 6""")
+    week = db.now() - 7 * 86400
+    return {"unread": sum(c["unread"] for c in chans),
+            "unread_channels": [c for c in chans if c["unread"]][:5],
+            "latest": latest,
+            "mail": {"pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"],
+                     "active": db.one("SELECT COUNT(*) AS n FROM routines WHERE status='active'")["n"],
+                     "sent_week": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='sent' AND sent_at>?", (week,))["n"]},
+            "team": db.one("SELECT COUNT(*) AS n FROM users WHERE active=1")["n"]}
+
+
+@route("GET", "/api/chat", "viewer")
+def chat_list(h, user, b, q):
+    people = db.q("SELECT id, name, role FROM users WHERE active=1 AND id<>? ORDER BY name", (user["id"],))
+    return {"channels": chat.channels(user), "people": people, "claude": assistant.available()[0]}
+
+
+@route("POST", "/api/chat/channels", "staff")
+def chat_new(h, user, b, q):
+    return {"id": chat_call(chat.create_channel, user, body_str(b, "name", 60), body_str(b, "topic", 200))}
+
+
+@route("DELETE", r"/api/chat/(\d+)", "admin")
+def chat_archive(h, user, b, q, cid):
+    chat_call(chat.archive_channel, user, int(cid))
+    return {"ok": True}
+
+
+@route("POST", "/api/chat/dm", "viewer")
+def chat_dm(h, user, b, q):
+    try:
+        other = int(b.get("user_id"))
+    except (TypeError, ValueError):
+        raise ApiError("Person fehlt.")
+    return {"id": chat_call(chat.direct, user, other)}
+
+
+@route("POST", "/api/chat/claude", "viewer")
+def chat_claude(h, user, b, q):
+    return {"id": chat.claude_channel(user)}
+
+
+@route("GET", r"/api/chat/(\d+)/messages", "viewer")
+def chat_messages(h, user, b, q, cid):
+    try:
+        after = int((q.get("after") or ["0"])[0])
+    except ValueError:
+        after = 0
+    return chat_call(chat.messages, user, int(cid), after)
+
+
+@route("POST", r"/api/chat/(\d+)/messages", "viewer")
+def chat_post(h, user, b, q, cid):
+    return {"message": chat_call(chat.post, user, int(cid), body_str(b, "body", chat.MAX_BODY + 1))}
+
+
 # ================================================================ Konto
 @route("GET", "/api/me")
 def me(h, user, b, q):
@@ -59,7 +128,8 @@ def me(h, user, b, q):
             "company": db.setting("company"), "provider": p.name, "provider_label": p.label,
             "assistant": {"ok": ok, "info": why}, "kill_switch": db.setting("kill_switch") == "1",
             "test_mode": db.setting("test_mode") == "1",
-            "pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"] if user else 0}
+            "pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"] if user else 0,
+            "unread": chat.unread_total(user) if user else 0}
 
 
 @route("GET", "/api/health")
