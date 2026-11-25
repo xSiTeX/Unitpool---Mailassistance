@@ -15,7 +15,7 @@ Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Z
 
 Dazu kommt die **Verwaltung** mit Team und Zugangs-IDs, Protokoll und Einstellungen.
 
-Version 0.6. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach. Claude braucht auf dem Server das Paket `anthropic` und einen API-Key.
+Version 0.7: Unitpool-Design (Logo, Petrol, Register-Tabs), Seitenpanels, Bestätigungen mit Namen, Termin-Formular als eigene Seite mit Entwurf, Leiste unten auf dem Handy. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach. Claude braucht auf dem Server das Paket `anthropic` und einen API-Key.
 
 Dateien aus dem Chat liegen im Datenordner unter `files/` mit Zufallsnamen. Heruntergeladen werden sie immer als Anhang, nur Bilder (PNG, JPEG, GIF, WebP) zeigt der Browser direkt an. Wer den Chat nicht sieht, bekommt auch die Datei nicht.
 

@@ -9,7 +9,7 @@
   - `chat.py`: Team-Chat (Kanäle, Gruppen, Direktnachrichten, Dateien, Claude-Kanal). Claude antwortet im Hintergrund-Thread, nur lesend.
   - `calendar_.py`: Kalender (Termine mit Teilnehmern, Sichtbarkeit team/privat).
   - `web.py`: API, auch `/api/hub` und `/api/chat/...`.
-  - `static/`: Oberfläche ohne Build-Schritt.
+  - `static/`: Oberfläche ohne Build-Schritt. Gestaltungsregeln (Marke, Farben, Dialoge, Handy) stehen in `.ux-profile.md`; vor Abschluss von Oberflächen-Arbeit `ux-audit` laufen lassen.
   - `assistant.py`: Claude macht Vorschläge, speichert aber nichts selbst.
 - Sicherheitsregeln, die nicht aufgeweicht werden dürfen:
   - Geheimnisse nur in Umgebungsvariablen.

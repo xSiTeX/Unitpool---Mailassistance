@@ -66,6 +66,7 @@ const ICONS = {
   x: "M18 6 6 18M6 6l12 12",
   chevl: "M15 18l-6-6 6-6",
   chevr: "M9 18l6-6-6-6",
+  logout: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3",
 };
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
@@ -125,7 +126,15 @@ function mailPreview(mail) {
     frame);
 }
 
-function field(label, input, hint) { return h("label", { class: "f" }, h("span", {}, label), input, hint ? h("small", {}, hint) : null); }
+function field(label, input, hint) {
+  const err = h("span", { class: "ferr", role: "alert" });
+  const wrap = h("label", { class: "f" }, h("span", {}, label), input, hint ? h("small", {}, hint) : null, err);
+  if (input && input.required && input.matches && input.matches("input, textarea")) {
+    input.addEventListener("blur", () => { if (!input.value.trim()) { wrap.classList.add("invalid"); err.textContent = label.replace(/ \(.*\)$/, "") + " fehlt."; } });
+    input.addEventListener("input", () => { wrap.classList.remove("invalid"); err.textContent = ""; });
+  }
+  return wrap;
+}
 function emptyState(title, text, action) { return h("div", { class: "empty" }, h("b", {}, title), h("div", {}, text), action ? h("div", { style: { marginTop: "12px" } }, action) : null); }
 function pageHead(title, sub, ...actions) { return h("div", { class: "head" }, h("div", {}, h("h1", {}, title), sub ? h("p", {}, sub) : null), h("div", { class: "row" }, actions)); }
 
@@ -134,7 +143,7 @@ function authPage(kind) {
   const err = h("div", { class: "err", role: "alert" });
   const inputs = {};
   const inp = (name, type, label, attrs) => { inputs[name] = h("input", Object.assign({ type, name, id: "f-" + name, required: true }, attrs || {})); return field(label, inputs[name]); };
-  const brand = h("div", { class: "brand" }, h("div", { class: "brand-mark" }, "U"), h("div", {}, h("div", { class: "brand-name" }, "Unitpool"), h("div", { class: "brand-sub" }, "Umgebung")));
+  const brand = h("img", { src: "/static/logo.png", alt: "Unitpool", class: "logo", width: 152, height: 32 });
   let title, sub, body, btn, path, switcher;
   if (kind === "setup") {
     title = "Einrichtung"; sub = "Lege das erste Admin-Konto an. Den Einrichtungs-Code zeigt das Server-Fenster beim Start.";
@@ -184,12 +193,12 @@ function authPage(kind) {
 
 // ------------------------------------------------------------ Rahmen: Umgebung mit Tabs
 const APPS = [
-  { id: "hub", label: "Start", icon: "grid", href: "#/", role: "viewer", desc: "Überblick über alles" },
-  { id: "mail", label: "Mail-Assistant", icon: "mail", href: "#/mail", role: "viewer", desc: "Routinen, Erinnerungen und Freigaben" },
-  { id: "chat", label: "Chat", icon: "chat", href: "#/chat", role: "viewer", desc: "Kanäle, Gruppen, Dateien und Claude" },
-  { id: "db", label: "Datenbank", icon: "database", href: "#/datenbank", role: "viewer", desc: "Eure Firmendaten an einem Ort" },
-  { id: "cal", label: "Kalender", icon: "calendar", href: "#/kalender", role: "viewer", desc: "Termine für dich und das Team" },
-  { id: "admin", label: "Verwaltung", icon: "gear", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen" },
+  { id: "hub", short: "Start", label: "Start", icon: "grid", href: "#/", role: "viewer", desc: "Überblick über alles" },
+  { id: "mail", short: "Mail", label: "Mail-Assistant", icon: "mail", href: "#/mail", role: "viewer", desc: "Routinen, Erinnerungen und Freigaben" },
+  { id: "chat", short: "Chat", label: "Chat", icon: "chat", href: "#/chat", role: "viewer", desc: "Kanäle, Gruppen, Dateien und Claude" },
+  { id: "db", short: "Daten", label: "Datenbank", icon: "database", href: "#/datenbank", role: "viewer", desc: "Eure Firmendaten an einem Ort" },
+  { id: "cal", short: "Kalender", label: "Kalender", icon: "calendar", href: "#/kalender", role: "viewer", desc: "Termine für dich und das Team" },
+  { id: "admin", short: "Mehr", label: "Verwaltung", icon: "gear", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen" },
 ];
 const SUBNAV = {
   mail: [["#/mail", "Übersicht", "viewer"], ["#/mail/routinen", "Routinen", "viewer"], ["#/mail/freigaben", "Freigaben", "viewer"],
@@ -199,32 +208,54 @@ const SUBNAV = {
 const countBadge = (n, label) => n ? h("span", { class: "count", "aria-label": n + " " + label }, n > 99 ? "99+" : n) : null;
 function appCount(id) { return id === "chat" ? countBadge(ME.unread, "ungelesen") : id === "mail" ? countBadge(ME.pending, "offen") : null; }
 
-function openDialog(title, body, actions) {
-  const dlg = h("dialog", { class: "dlg", "aria-label": title },
-    h("div", { class: "dlg-h" }, h("h2", {}, title), h("button", { type: "button", class: "btn sm ghost", "aria-label": "Schließen", onclick: () => dlg.close() }, icon("x"))),
+function iconBtn(name, label, onclick, cls) {
+  return h("button", { type: "button", class: "btn ghost icon-btn " + (cls || ""), "aria-label": label, "data-tip": label, onclick }, icon(name));
+}
+
+// Seitenpanel (slide) für kurze Aufgaben, kleiner Dialog für Bestätigungen. Esc und Klick daneben schließen,
+// danach geht der Fokus zurück auf den auslösenden Knopf.
+function openDialog(title, body, actions, opts) {
+  opts = opts || {};
+  const trigger = document.activeElement;
+  const dlg = h("dialog", { class: "dlg " + (opts.cls || "slide"), "aria-label": title },
+    h("div", { class: "dlg-h" }, h("h2", {}, title), iconBtn("x", "Schließen", () => dlg.close(), "sm tip-left tip-down")),
     h("div", { class: "dlg-b" }, body), actions ? h("div", { class: "dlg-f" }, actions) : null);
-  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("close", () => { dlg.remove(); if (trigger && trigger.isConnected) trigger.focus(); });
   document.body.append(dlg);
   dlg.showModal();
   return dlg;
 }
 
+// Bestätigung mit genanntem Objekt und eindeutigem Verb. "Abbrechen" hat den Fokus.
+function confirmDanger(title, body, verb, safe) {
+  return new Promise((resolve) => {
+    let ok = false;
+    const cancel = h("button", { type: "button", class: "btn", onclick: () => dlg.close() }, "Abbrechen");
+    const go = h("button", { type: "button", class: "btn " + (safe ? "primary" : "danger-solid"), onclick: () => { ok = true; dlg.close(); } }, verb);
+    const dlg = openDialog(title, h("p", {}, body), [cancel, go], { cls: "confirm" });
+    dlg.addEventListener("close", () => resolve(ok));
+    cancel.focus();
+  });
+}
+
 function shell(content, active, app) {
   const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => can(a.role)).map((a) =>
-    h("a", { href: a.href, class: "tab" + (a.id === app ? " on" : ""), "aria-current": a.id === app ? "page" : null },
-      icon(a.icon), h("span", { class: "lbl" }, a.label), appCount(a.id))));
+    h("a", { href: a.href, class: "tab" + (a.id === app ? " on" : ""), "data-app": a.id, "aria-current": a.id === app ? "page" : null },
+      icon(a.icon), h("span", { class: "lbl" }, a.label), h("span", { class: "lbl-s", "aria-hidden": "true" }, a.short), appCount(a.id))));
   const sub = SUBNAV[app] ? h("nav", { class: "subbar", "aria-label": "Unterbereiche" }, SUBNAV[app].filter((n) => can(n[2])).map(([href, label]) =>
     h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, label,
       href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null))) : null;
   const kill = ME.kill_switch
     ? (can("admin") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
-    : (can("staff") ? h("button", { class: "btn sm danger", onclick: () => toggleKill(true), title: "Hält sofort alle Routinen und jeden Mail-Versand an" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
+    : (can("staff") ? h("button", { class: "btn sm danger tip-down tip-left", onclick: () => toggleKill(true), "aria-label": "Not-Aus: alle Routinen und jeden Mail-Versand anhalten", "data-tip": "Alle Routinen und Mails sofort anhalten" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
   const top = h("header", { class: "topbar" },
-    h("a", { href: "#/", class: "brand", "aria-label": "Start" }, h("div", { class: "brand-mark" }, "U"), h("div", { class: "brand-txt" }, h("div", { class: "brand-name" }, ME.company || "Unitpool"), h("div", { class: "brand-sub" }, "Umgebung"))),
+    h("a", { href: "#/", class: "brand", "aria-label": "Zur Startseite" }, h("img", { src: "/static/logo.png", alt: "Unitpool", class: "logo", width: 124, height: 26 }), h("span", { class: "brand-env" }, "Umgebung")),
     tabs,
     h("div", { class: "top-r" }, kill,
-      h("div", { class: "me" }, h("b", {}, ME.user.name), h("span", {}, ROLE[ME.user.role], " · ",
-        h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("POST", "/api/logout"); ME = null; location.hash = "#/"; render(); } }, "Abmelden")))));
+      h("div", { class: "me" }, h("b", { title: ROLE[ME.user.role] }, ME.user.name),
+        h("a", { href: "#", onclick: (e) => { e.preventDefault(); logout(); } }, "Abmelden")),
+      iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "only-narrow tip-left tip-down")));
   const banners = [];
   if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, keine Mail wird verschickt."));
   if (app === "mail" && ME.test_mode) banners.push(h("div", { class: "banner warn" }, "Testmodus: Alle Mails gehen an die Testadresse aus den Einstellungen, nicht an Kunden."));
@@ -259,11 +290,12 @@ async function pageHub() {
     cal: next ? "Nächster: " + wdName(new Date(next.start * 1000)) + " " + (next.all_day ? fmtDate(next.start) : fmtTime(next.start) + " Uhr") : "keine Termine",
     admin: d.team + " Personen im Team",
   };
-  const tiles = h("div", { class: "tiles" }, APPS.filter((a) => a.id !== "hub" && can(a.role)).map((a) =>
-    h("a", { href: a.href, class: "tile" + ((a.id === "chat" && d.unread) || (a.id === "mail" && d.mail.pending) ? " hot" : "") + (a.id === "db" ? " soon" : "") },
+  // höchstens fünf Kacheln (Übersichtsseite); die Verwaltung erreicht man über den Tab
+  const tiles = h("div", { class: "tiles" }, APPS.filter((a) => a.id !== "hub" && a.id !== "admin" && can(a.role)).map((a) =>
+    h("a", { href: a.href, "data-app": a.id, class: "tile" + ((a.id === "chat" && d.unread) || (a.id === "mail" && d.mail.pending) ? " hot" : "") + (a.id === "db" ? " soon" : "") },
       h("div", { class: "tile-ic" }, icon(a.icon)), h("div", { class: "tile-t" }, a.label), h("div", { class: "tile-d" }, a.desc),
       h("div", { class: "tile-f" }, facts[a.id]))),
-    h("a", { href: "#/chat/claude", class: "tile" }, h("div", { class: "tile-ic" }, icon("spark")), h("div", { class: "tile-t" }, "Claude fragen"),
+    h("a", { href: "#/chat/claude", class: "tile", "data-app": "claude" }, h("div", { class: "tile-ic" }, icon("spark")), h("div", { class: "tile-t" }, "Claude fragen"),
       h("div", { class: "tile-d" }, "Dein privater Chat mit Claude"), h("div", { class: "tile-f" }, ME.assistant && ME.assistant.ok ? "bereit" : "noch nicht eingerichtet")));
   const latest = d.latest.length ? h("ul", { class: "list" }, d.latest.map((m) => h("li", {},
     h("div", { class: "grow" }, h("a", { href: "#/chat/" + m.channel_id, class: "title" }, m.author || "?", m.bot ? " (KI)" : ""),
@@ -313,7 +345,7 @@ function fileChip(f) {
   const url = "/api/files/" + f.id;
   return h("div", { class: "file" },
     IMG_TYPES.has(f.type) ? h("a", { href: url, download: f.name, class: "file-img" }, h("img", { src: url + "?inline=1", alt: f.name, loading: "lazy" })) : null,
-    h("a", { href: url, download: f.name, class: "file-chip", title: "Herunterladen" }, icon("file"), h("span", { class: "clip" }, f.name), h("span", { class: "small muted" }, fmtSize(f.size || 0)), icon("download")));
+    h("a", { href: url, download: f.name, class: "file-chip", "aria-label": f.name + " herunterladen" }, icon("file"), h("span", { class: "clip" }, f.name), h("span", { class: "small muted" }, fmtSize(f.size || 0)), icon("download")));
 }
 
 function peoplePicker(people, selected, disabled) {
@@ -324,7 +356,7 @@ function peoplePicker(people, selected, disabled) {
 }
 
 function newChannelDialog(isPrivate, people) {
-  const name = h("input", { type: "text", placeholder: isPrivate ? "lager-team" : "angebote", maxlength: 40 });
+  const name = h("input", { type: "text", placeholder: isPrivate ? "bewerber-team" : "kandidaten", maxlength: 40, required: true });
   const topic = h("input", { type: "text", placeholder: "Worum geht es hier?", maxlength: 200 });
   const pick = isPrivate ? peoplePicker(people, new Set()) : null;
   const err = h("div", { class: "err", role: "alert" });
@@ -370,7 +402,7 @@ async function pageChat(m) {
 
   const chanLink = (c) => h("a", { href: "#/chat/" + c.id, class: "ch" + (c.id === cid ? " on" : "") + (c.unread ? " unread" : ""), "aria-current": c.id === cid ? "page" : null },
     c.private ? icon("lock") : null, h("span", { class: "ch-n" }, c.kind === "channel" && !c.private ? "# " + c.name : c.name), c.unread && c.id !== cid ? h("span", { class: "count" }, c.unread) : null);
-  const plus = (label, fn) => h("button", { class: "btn sm ghost", title: label, "aria-label": label, onclick: fn }, icon("plus"));
+  const plus = (label, fn) => iconBtn("plus", label, fn, "sm tip-left");
   const people = h("select", { "aria-label": "Direktnachricht an", onchange: async (e) => {
     if (!e.target.value) return; const r = await act(() => api("POST", "/api/chat/dm", { user_id: Number(e.target.value) })); location.hash = "#/chat/" + r.id; } },
     h("option", { value: "" }, "Neue Nachricht an …"), list.people.map((p) => h("option", { value: p.id }, p.name)));
@@ -414,7 +446,7 @@ async function pageChat(m) {
   const target = ch.kind === "claude" ? "Claude" : ch.kind === "channel" ? "#" + ch.name : ch.name;
   const box = h("textarea", { rows: 1, placeholder: "Nachricht an " + target + (ch.kind === "claude" ? "" : " (@claude holt Claude dazu)"), "aria-label": "Nachricht", maxlength: 4000 });
   const grow = () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 180) + "px"; };
-  const sendBtn = h("button", { class: "btn primary", type: "submit", "aria-label": "Senden", title: "Senden (Enter)" }, icon("send"));
+  const sendBtn = h("button", { class: "btn primary icon-btn tip-left", type: "submit", "aria-label": "Nachricht senden", "data-tip": "Nachricht senden (Enter)" }, icon("send"));
   const poll = async () => {
     if (document.hidden || chatState.id !== cid) return;
     try {
@@ -432,7 +464,7 @@ async function pageChat(m) {
     typing.textContent = ""; await poll(); feed.scrollTop = feed.scrollHeight;
   };
   const fileIn = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { sendFiles([...fileIn.files]); fileIn.value = ""; } });
-  const attach = ch.kind === "claude" ? null : h("button", { type: "button", class: "btn", "aria-label": "Datei ablegen", title: "Datei ablegen (bis 25 MB)", onclick: () => fileIn.click() }, icon("clip"));
+  const attach = ch.kind === "claude" ? null : iconBtn("clip", "Datei ablegen (bis 25 MB)", () => fileIn.click());
   const form = h("form", { class: "composer", onsubmit: async (e) => {
     e.preventDefault(); const body = box.value.trim(); if (!body) return;
     sendBtn.disabled = true;
@@ -448,7 +480,8 @@ async function pageChat(m) {
   if (ch.private) actions.push(h("button", { class: "btn sm", onclick: () => membersDialog(cid, list.people, () => render()) }, icon("users"), "Mitglieder"));
   if (ch.kind !== "claude") actions.push(h("button", { class: "btn sm", onclick: () => filesDialog(cid) }, icon("file"), "Dateien"));
   if (ch.kind === "channel" && can("admin")) actions.push(h("button", { class: "btn sm ghost", onclick: async () => {
-    if (!confirm((ch.private ? "Gruppe " : "Kanal #") + ch.name + " archivieren? Er verschwindet für alle aus der Liste.")) return;
+    const what = ch.private ? "Gruppe" : "Kanal";
+    if (!(await confirmDanger(what + " „" + ch.name + "“ archivieren?", "Der " + what + " verschwindet für alle aus der Liste, samt Nachrichten und Dateien. Zurückholen kann ihn nur ein Admin direkt in der Datenbank.", what + " archivieren"))) return;
     await act(() => api("DELETE", "/api/chat/" + cid), "Archiviert"); location.hash = "#/chat"; } }, "Archivieren"));
   const sub = ch.kind === "claude" ? "Privat. Claude liest mit, versendet aber nichts und speichert nichts." : ch.kind === "dm" ? "Direktnachricht" : ch.private ? "Gruppe, nur für Mitglieder" + (ch.topic ? " · " + ch.topic : "") : ch.topic || "Kanal für alle";
   const head = h("div", { class: "chat-head" }, h("div", { class: "grow" }, h("h1", {}, ch.kind === "channel" && !ch.private ? "# " + ch.name : ch.name), h("div", { class: "small muted" }, sub)), h("div", { class: "row" }, actions));
@@ -464,30 +497,87 @@ async function pageChat(m) {
 }
 
 // ------------------------------------------------------------ Kalender
-function eventDialog(ev, day, people, kinds, onDone) {
-  const isNew = !ev, editable = isNew || ev.can_edit;
+// Muster "Kalender": Raster bleibt immer sichtbar. Klick auf einen Termin = Vorschau im Seitenpanel,
+// Anlegen und Bearbeiten = eigene Seite (Formular), weil das länger als 10 Sekunden dauert.
+function eventPreview(e, onChange) {
+  const s = new Date(e.start * 1000);
+  const endShown = e.all_day ? addDays(new Date(e.end * 1000), -1) : new Date(e.end * 1000);
+  const multi = dayKey(s) !== dayKey(endShown);
+  const when = e.all_day ? (multi ? fmtDate(sec(s)) + " bis " + fmtDate(sec(endShown)) : wdName(s) + ", " + fmtDate(e.start)) + ", ganztägig"
+    : wdName(s) + ", " + fmtDate(e.start) + ", " + fmtTime(e.start) + " bis " + (multi ? fmtDate(e.end) + " " : "") + fmtTime(e.end) + " Uhr";
+  const row = (k, v) => v ? [h("dt", {}, k), h("dd", {}, v)] : null;
+  const actions = [];
+  if (e.can_edit) {
+    actions.push(h("a", { class: "btn primary", href: "#/kalender/termin/" + e.id, onclick: () => dlg.close() }, "Termin bearbeiten"));
+    actions.push(h("button", { type: "button", class: "btn danger", onclick: async () => {
+      dlg.close();   // keine zwei Dialoge übereinander: erst das Panel schließen, dann bestätigen
+      if (!(await confirmDanger("Termin „" + e.title + "“ löschen?", "Der Termin verschwindet für alle Teilnehmer. Das lässt sich nicht rückgängig machen.", "Termin löschen"))) return;
+      try { await api("DELETE", "/api/calendar/" + e.id); dlg.close(); toast("Termin gelöscht"); onChange(); } catch (ex) { toast(ex.message, true); }
+    } }, "Löschen"));
+  }
+  const dlg = openDialog(e.title, h("dl", { class: "ev-view" },
+    h("div", { class: "ev-kind" }, h("span", { class: "ev-dot k-" + e.kind }), e.kind_label || ""),
+    row("Wann", when), row("Ort", e.location), row("Für wen", e.people.map((p) => p.name).join(", ")),
+    row("Sichtbar für", e.visibility === "privat" ? "Nur Teilnehmer" : "Das ganze Team"), row("Notiz", e.note),
+    row("Angelegt von", e.creator)), actions.length ? actions : null);
+  if (!e.can_edit) dlg.querySelector(".dlg-b").append(h("p", { class: "small muted", style: { marginTop: "16px" } }, "Ändern kann nur, wer den Termin angelegt hat, oder ein Admin."));
+}
+
+async function pageEventForm(m) {
+  const isNew = m[1] === "neu";
+  const qs = new URLSearchParams(location.hash.split("?")[1] || "");
+  const meta = await api("GET", "/api/calendar?start=0&end=1");
+  const ev = isNew ? null : await api("GET", "/api/calendar/" + m[1]);
+  if (ev && !ev.can_edit) throw new Error("Ändern kann nur, wer den Termin angelegt hat, oder ein Admin.");
+  if (isNew && !can("staff")) throw new Error("Leser können keine Termine anlegen.");
+  const day = parseDay(qs.get("d"));
   const s = ev ? new Date(ev.start * 1000) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9);
   let e = ev ? new Date(ev.end * 1000) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), 10);
   if (ev && ev.all_day) e = addDays(e, -1);
-  const dis = !editable;
-  const title = h("input", { type: "text", value: ev ? ev.title : "", placeholder: "Kundengespräch Müller GmbH", maxlength: 120, disabled: dis });
-  const kind = h("select", { disabled: dis }, Object.entries(kinds).map(([k, v]) => h("option", { value: k, selected: ev && ev.kind === k ? "" : null }, v)));
-  const date = h("input", { type: "date", value: dayKey(s), disabled: dis });
-  const endDate = h("input", { type: "date", value: dayKey(e), disabled: dis });
-  const from = h("input", { type: "time", value: pad(s.getHours()) + ":" + pad(s.getMinutes()), disabled: dis });
-  const to = h("input", { type: "time", value: pad(e.getHours()) + ":" + pad(e.getMinutes()), disabled: dis });
-  const allDay = h("input", { type: "checkbox", checked: ev && ev.all_day, disabled: dis });
+
+  const title = h("input", { type: "text", value: ev ? ev.title : "", placeholder: "Vorstellungsgespräch Anne M.", maxlength: 120, required: true });
+  const kind = h("select", {}, Object.entries(meta.kinds).map(([k, v]) => h("option", { value: k, selected: (ev ? ev.kind : qs.get("art") || "termin") === k ? "" : null }, v)));
+  const date = h("input", { type: "date", value: dayKey(s), required: true });
+  const endDate = h("input", { type: "date", value: dayKey(e) });
+  const from = h("input", { type: "time", value: pad(s.getHours()) + ":" + pad(s.getMinutes()) });
+  const to = h("input", { type: "time", value: pad(e.getHours()) + ":" + pad(e.getMinutes()) });
+  const allDay = h("input", { type: "checkbox", checked: ev && ev.all_day });
   const timeRow = h("div", { class: "inline" }, field("Von", from), field("Bis", to));
   const syncAll = () => { timeRow.style.display = allDay.checked ? "none" : ""; };
   allDay.addEventListener("change", syncAll); syncAll();
   date.addEventListener("change", () => { if (endDate.value < date.value) endDate.value = date.value; });
-  const loc = h("input", { type: "text", value: ev ? ev.location || "" : "", placeholder: "Büro, Telefon oder Adresse", maxlength: 200, disabled: dis });
-  const pick = peoplePicker(people, new Set(ev ? ev.people.map((p) => p.id) : [ME.user.id]), dis);
-  const vis = h("select", { disabled: dis }, h("option", { value: "team" }, "Für das ganze Team sichtbar"), h("option", { value: "privat", selected: ev && ev.visibility === "privat" ? "" : null }, "Privat: nur Teilnehmer"));
-  const note = h("textarea", { rows: 3, maxlength: 4000, disabled: dis, placeholder: "Notizen, Agenda, Telefonnummer …" }, ev ? ev.note || "" : "");
+  const loc = h("input", { type: "text", value: ev ? ev.location || "" : "", placeholder: "Büro, Telefon oder Adresse", maxlength: 200 });
+  const pick = peoplePicker(meta.people, new Set(ev ? ev.people.map((p) => p.id) : [ME.user.id]));
+  const vis = h("select", {}, h("option", { value: "team" }, "Das ganze Team"), h("option", { value: "privat", selected: ev && ev.visibility === "privat" ? "" : null }, "Nur Teilnehmer"));
+  const note = h("textarea", { rows: 4, maxlength: 4000, placeholder: "Agenda, Telefonnummer, Unterlagen" }, ev ? ev.note || "" : "");
   const err = h("div", { class: "err", role: "alert" });
-  const save = editable ? h("button", { class: "btn primary", onclick: async () => {
-    err.textContent = "";
+
+  // Entwurf: wird beim Tippen gemerkt (nur in diesem Browser-Tab), beim Speichern gelöscht
+  const key = "unitpool-termin-" + (isNew ? "neu" : ev.id);
+  const read = () => ({ title: title.value, kind: kind.value, date: date.value, endDate: endDate.value, from: from.value, to: to.value,
+    allDay: allDay.checked, loc: loc.value, people: pick.values(), vis: vis.value, note: note.value });
+  const write = (d) => { title.value = d.title; kind.value = d.kind; date.value = d.date; endDate.value = d.endDate; from.value = d.from; to.value = d.to;
+    allDay.checked = d.allDay; loc.value = d.loc; vis.value = d.vis; note.value = d.note;
+    pick.querySelectorAll("input").forEach((i) => { i.checked = d.people.includes(Number(i.value)); }); syncAll(); };
+  const original = JSON.stringify(read());
+  let draftNote = null;
+  try {
+    const saved = sessionStorage.getItem(key);
+    if (saved && saved !== original) {
+      const before = read();
+      write(JSON.parse(saved));
+      draftNote = h("div", { class: "draft-note", role: "status" }, h("span", { class: "grow" }, "Dein ungespeicherter Entwurf ist wiederhergestellt."),
+        h("button", { type: "button", class: "btn sm", onclick: () => { write(before); try { sessionStorage.removeItem(key); } catch (x) { /* egal */ } draftNote.remove(); } }, "Entwurf verwerfen"));
+    }
+  } catch (x) { /* ohne Speicher geht es auch */ }
+  let saveTimer = null;
+  const remember = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { sessionStorage.setItem(key, JSON.stringify(read())); } catch (x) { /* egal */ } }, 300); };
+
+  const back = "#/kalender?d=" + date.value;
+  const save = h("button", { type: "submit", class: "btn primary" }, isNew ? "Termin anlegen" : "Änderungen speichern");
+  const form = h("form", { class: "card", style: { maxWidth: "720px" }, oninput: remember, onchange: remember, onsubmit: async (x) => {
+    x.preventDefault(); err.textContent = "";
+    if (!title.value.trim()) { title.focus(); title.blur(); title.focus(); err.textContent = "Der Termin braucht einen Titel."; return; }
     const d0 = parseDay(date.value), d1 = parseDay(endDate.value || date.value);
     let start, end;
     if (allDay.checked) { start = sec(d0); end = sec(addDays(d1, 1)); }
@@ -496,22 +586,25 @@ function eventDialog(ev, day, people, kinds, onDone) {
       start = sec(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), fh, fm));
       end = sec(new Date(d1.getFullYear(), d1.getMonth(), d1.getDate(), th, tm));
     }
-    const body = { title: title.value, kind: kind.value, start, end, all_day: allDay.checked, location: loc.value, note: note.value, visibility: vis.value, people: pick.values() };
-    try { await api(isNew ? "POST" : "PUT", "/api/calendar" + (isNew ? "" : "/" + ev.id), body); dlg.close(); toast("Termin gespeichert"); onDone(); }
-    catch (ex) { err.textContent = ex.message; }
-  } }, isNew ? "Termin anlegen" : "Speichern") : null;
-  const del = ev && ev.can_edit ? h("button", { class: "btn danger", onclick: async () => {
-    if (!confirm("Termin „" + ev.title + "“ löschen?")) return;
-    try { await api("DELETE", "/api/calendar/" + ev.id); dlg.close(); toast("Termin gelöscht"); onDone(); } catch (ex) { err.textContent = ex.message; }
-  } }, "Löschen") : null;
-  const dlg = openDialog(isNew ? "Neuer Termin" : editable ? "Termin bearbeiten" : "Termin", [
-    ev && !editable ? h("p", { class: "small muted" }, "Angelegt von ", ev.creator || "?", ". Ändern kann nur diese Person oder ein Admin.") : null,
+    save.disabled = true;
+    try {
+      await api(isNew ? "POST" : "PUT", "/api/calendar" + (isNew ? "" : "/" + ev.id),
+        { title: title.value, kind: kind.value, start, end, all_day: allDay.checked, location: loc.value, note: note.value, visibility: vis.value, people: pick.values() });
+      try { sessionStorage.removeItem(key); } catch (y) { /* egal */ }
+      toast(isNew ? "Termin angelegt" : "Termin gespeichert");
+      location.hash = "#/kalender?d=" + date.value;
+    } catch (ex) { err.textContent = ex.message; }
+    save.disabled = false;
+  } },
+    draftNote,
     field("Titel", title), h("div", { class: "inline" }, field("Art", kind), field("Ort", loc)),
-    h("div", { class: "inline" }, field("Datum", date), field("Bis Datum", endDate)),
+    h("div", { class: "inline" }, field("Datum", date), field("Bis Datum", endDate, "Nur bei mehrtägigen Terminen ändern.")),
     h("label", { class: "check" }, allDay, h("span", {}, "Ganztägig")), timeRow,
     field("Für wen", pick, "Du kannst Termine auch für Kollegen eintragen, zum Beispiel ein Kundengespräch."),
-    field("Sichtbarkeit", vis), field("Notiz", note), err], [save, del]);
-  if (editable) title.focus();
+    field("Sichtbar für", vis), field("Notiz", note), err,
+    h("div", { class: "row", style: { marginTop: "6px" } }, save, h("a", { class: "btn ghost", href: back }, "Abbrechen")));
+  setTimeout(() => title.focus(), 0);
+  return h("div", {}, pageHead(isNew ? "Neuer Termin" : "Termin bearbeiten", isNew ? "Trag einen Termin für dich oder für Kollegen ein." : "Angelegt von " + (ev.creator || "?") + "."), form);
 }
 
 async function pageCalendar() {
@@ -524,22 +617,23 @@ async function pageCalendar() {
   const days = view === "woche" ? 7 : 42;
   const to = addDays(from, days);
   const d = await api("GET", "/api/calendar?start=" + sec(from) + "&end=" + sec(to) + (person ? "&person=" + person : ""));
+  d.events.forEach((e) => { e.kind_label = d.kinds[e.kind]; });
   const today = dayKey(new Date());
   const reload = () => render(true);
   const onDay = (day) => d.events.filter((e) => e.start < sec(addDays(day, 1)) && e.end > sec(day));
-  const chip = (e, short) => h("button", { type: "button", class: "ev k-" + e.kind + (e.mine ? " mine" : ""), title: e.title + " · " + evTime(e) + (e.people.length ? " · " + e.people.map((p) => p.name).join(", ") : ""),
-    onclick: (x) => { x.stopPropagation(); eventDialog(e, null, d.people, d.kinds, reload); } },
+  const chip = (e, short) => h("button", { type: "button", class: "ev k-" + e.kind + (e.mine ? " mine" : ""), "aria-label": e.title + ", " + evTime(e),
+    onclick: (x) => { x.stopPropagation(); eventPreview(e, reload); } },
     short ? null : h("span", { class: "ev-t" }, evTime(e)), h("span", { class: "ev-n" }, e.title),
-    short ? null : h("span", { class: "ev-p" }, e.people.map((p) => p.name.split(" ")[0]).join(", "), e.location ? " · " + e.location : ""));
-  const newOn = (day) => can("staff") ? eventDialog(null, day, d.people, d.kinds, reload) : null;
+    short ? null : h("span", { class: "ev-p" }, e.people.map((p) => p.name.split(" ")[0]).join(", "), e.location ? ", " + e.location : ""));
+  const newOn = (day) => { if (can("staff")) location.hash = "#/kalender/termin/neu?d=" + dayKey(day); };
 
   let grid;
   if (view === "woche") {
     grid = h("div", { class: "week" }, [...Array(7)].map((_, i) => {
       const day = addDays(from, i), evs = onDay(day);
       return h("div", { class: "wday" + (dayKey(day) === today ? " today" : "") + (i > 4 ? " weekend" : "") },
-        h("div", { class: "wday-h" }, h("span", {}, WD[i]), h("b", {}, day.getDate() + "."), can("staff") ? h("button", { class: "btn sm ghost", "aria-label": "Termin am " + fmtDate(sec(day)) + " anlegen", onclick: () => newOn(day) }, icon("plus")) : null),
-        h("div", { class: "wday-b" }, evs.length ? evs.map((e) => chip(e)) : h("div", { class: "small faint", style: { padding: "6px 2px" } }, "frei")));
+        h("div", { class: "wday-h" }, h("span", {}, WD[i]), h("b", {}, day.getDate() + "."), can("staff") ? iconBtn("plus", "Termin am " + fmtDate(sec(day)) + " anlegen", () => newOn(day), "sm tip-left") : null),
+        h("div", { class: "wday-b" }, evs.length ? evs.map((e) => chip(e)) : h("div", { class: "small faint", style: { padding: "6px 2px" } }, "Keine Termine")));
     }));
   } else {
     grid = h("div", { class: "month" }, WD.map((w) => h("div", { class: "mhead" }, w)), [...Array(42)].map((_, i) => {
@@ -549,29 +643,33 @@ async function pageCalendar() {
         evs.length > 3 ? h("button", { type: "button", class: "more", onclick: (x) => { x.stopPropagation(); go({ view: "woche", d: dayKey(day) }); } }, "+", evs.length - 3, " weitere") : null);
     }));
   }
-  const step = view === "woche" ? 7 : 0;
+  const empty = !d.events.length ? h("p", { class: "small muted", style: { margin: "10px 0 0" } }, person ? "In diesem Zeitraum hat diese Person keine Termine." : "In diesem Zeitraum gibt es noch keine Termine. Klick auf einen Tag, um einen anzulegen.") : null;
+  const step = view === "woche";
   const prev = () => go({ d: dayKey(step ? addDays(base, -7) : new Date(base.getFullYear(), base.getMonth() - 1, 1)) });
   const next = () => go({ d: dayKey(step ? addDays(base, 7) : new Date(base.getFullYear(), base.getMonth() + 1, 1)) });
   const last = addDays(to, -1);
-  const label = view === "woche" ? fmtDate(sec(from)).slice(0, 6) + " – " + fmtDate(sec(last)) : MONTHS[base.getMonth()] + " " + base.getFullYear();
-  const who = h("select", { "aria-label": "Kalender von", onchange: (e) => go({ p: e.target.value }) },
+  const label = view === "woche" ? fmtDate(sec(from)).slice(0, 6) + " bis " + fmtDate(sec(last)) : MONTHS[base.getMonth()] + " " + base.getFullYear();
+  const who = h("select", { id: "cal-who", onchange: (e) => go({ p: e.target.value }) },
     h("option", { value: "" }, "Alle sichtbaren Termine"), h("option", { value: ME.user.id, selected: person === String(ME.user.id) ? "" : null }, "Nur meine"),
     d.people.filter((p) => p.id !== ME.user.id).map((p) => h("option", { value: p.id, selected: person === String(p.id) ? "" : null }, p.name)));
-  const legend = h("div", { class: "legend" }, Object.entries(d.kinds).map(([k, v]) => h("span", {}, h("span", { class: "ev-dot k-" + k }), v)));
+  const legend = h("div", { class: "legend", "aria-label": "Farben" }, Object.entries(d.kinds).map(([k, v]) => h("span", {}, h("span", { class: "ev-dot k-" + k }), v)));
   return h("div", {},
-    pageHead("Kalender", "Termine für dich und für Kollegen. Privat markierte Termine sehen nur die Teilnehmer.",
-      can("staff") ? h("button", { class: "btn primary", onclick: () => newOn(startOfDay(new Date()) < from || startOfDay(new Date()) >= to ? from : startOfDay(new Date())) }, icon("plus"), "Neuer Termin") : null),
+    pageHead("Kalender", "Termine für dich und für Kollegen. Private Termine sehen nur die Teilnehmer.",
+      can("staff") ? h("a", { class: "btn primary", href: "#/kalender/termin/neu?d=" + (today >= dayKey(from) && today < dayKey(to) ? today : dayKey(from)) }, icon("plus"), "Termin anlegen") : null),
     h("div", { class: "cal-bar" },
-      h("div", { class: "row" }, h("button", { class: "btn sm", "aria-label": "Zurück", onclick: prev }, icon("chevl")), h("button", { class: "btn sm", onclick: () => go({ d: dayKey(new Date()) }) }, "Heute"),
-        h("button", { class: "btn sm", "aria-label": "Weiter", onclick: next }, icon("chevr")), h("b", { class: "cal-label" }, label)),
-      h("div", { class: "row" }, who, h("div", { class: "seg", role: "group", "aria-label": "Ansicht" },
-        h("button", { class: view === "woche" ? "on" : null, "aria-pressed": view === "woche" ? "true" : "false", onclick: () => go({ view: "woche" }) }, "Woche"),
-        h("button", { class: view === "monat" ? "on" : null, "aria-pressed": view === "monat" ? "true" : "false", onclick: () => go({ view: "monat" }) }, "Monat")))),
-    grid, legend);
+      h("div", { class: "row" }, iconBtn("chevl", view === "woche" ? "Vorherige Woche" : "Vorheriger Monat", prev), h("button", { class: "btn sm", onclick: () => go({ d: dayKey(new Date()) }) }, "Heute"),
+        iconBtn("chevr", view === "woche" ? "Nächste Woche" : "Nächster Monat", next), h("b", { class: "cal-label", "aria-live": "polite" }, label)),
+      h("div", { class: "row" }, h("div", { class: "cal-filter" }, h("label", { for: "cal-who" }, "Zeigen"), who),
+        h("div", { class: "seg", role: "group", "aria-label": "Ansicht" },
+          h("button", { class: view === "woche" ? "on" : null, "aria-pressed": view === "woche" ? "true" : "false", onclick: () => go({ view: "woche" }) }, "Woche"),
+          h("button", { class: view === "monat" ? "on" : null, "aria-pressed": view === "monat" ? "true" : "false", onclick: () => go({ view: "monat" }) }, "Monat")))),
+    grid, empty, legend);
 }
 
+async function logout() { await api("POST", "/api/logout"); ME = null; location.hash = "#/"; render(); }
+
 async function toggleKill(on) {
-  if (on && !confirm("Not-Aus aktivieren? Alle Routinen und jeder Versand halten sofort an.")) return;
+  if (on && !(await confirmDanger("Not-Aus aktivieren?", "Alle Routinen und jeder Mail-Versand halten sofort an, bis ein Admin den Not-Aus löst.", "Not-Aus aktivieren"))) return;
   await act(() => api("POST", "/api/killswitch", { on }), on ? "Not-Aus aktiviert" : "Not-Aus gelöst");
   await boot();
 }
@@ -782,7 +880,7 @@ async function pageRoutineDetail(id) {
       h("button", { class: "btn", onclick: async () => { previewBox.replaceChildren(h("p", { class: "muted" }, "Suche …")); try { previewBox.replaceChildren(previewView(await api("POST", "/api/routines/" + id + "/preview"))); } catch (e) { previewBox.replaceChildren(h("div", { class: "err" }, e.message)); } } }, icon("eye"), "Vorschau"),
       mine ? h("button", { class: "btn", onclick: async () => { await act(() => api("POST", "/api/routines/" + id + "/" + (r.status === "active" ? "pause" : "resume")), r.status === "active" ? "Pausiert" : "Fortgesetzt"); render(); } }, icon(r.status === "active" ? "pause" : "play"), r.status === "active" ? "Pausieren" : "Fortsetzen") : null,
       mine ? h("a", { class: "btn", href: "#/mail/routinen/" + id + "/bearbeiten" }, "Bearbeiten") : null,
-      mine ? h("button", { class: "btn danger", onclick: async () => { if (!confirm("Routine „" + r.name + "“ löschen? Wartende Freigaben werden verworfen.")) return; await act(() => api("DELETE", "/api/routines/" + id), "Gelöscht"); location.hash = "#/mail/routinen"; } }, "Löschen") : null),
+      mine ? h("button", { class: "btn danger", onclick: async () => { if (!(await confirmDanger("Routine „" + r.name + "“ löschen?", "Wartende Freigaben dieser Routine werden verworfen. Das lässt sich nicht rückgängig machen.", "Routine löschen"))) return; await act(() => api("DELETE", "/api/routines/" + id), "Gelöscht"); location.hash = "#/mail/routinen"; } }, "Löschen") : null),
     h("div", { class: "grid g3" },
       h("div", { class: "card flush" }, h("h2", {}, "Läufe"), d.runs.length ? h("ul", { class: "list" }, d.runs.map((x) => h("li", {},
         h("div", { class: "grow" }, h("a", { href: "#/mail/laeufe/" + x.id, class: "title" }, fmtDT(x.started)), h("div", { class: "sub" }, x.started_by, " · ", x.found, " gefunden, ", x.skipped, " übersprungen, ", x.queued, " zur Freigabe, ", x.sent, " gesendet")),
@@ -802,7 +900,8 @@ async function pageOutbox() {
   const countLbl = h("span", { class: "small muted" }, "");
   const bulk = (action) => async () => {
     if (!chosen.size) return toast("Erst Einträge auswählen.", true);
-    if (action === "send" && !confirm(chosen.size + " Mail(s) jetzt senden?" + (ME.test_mode ? " (Testmodus: an die Testadresse)" : ""))) return;
+    if (action === "send" && !(await confirmDanger(chosen.size + (chosen.size === 1 ? " Mail" : " Mails") + " jetzt senden?",
+      ME.test_mode ? "Testmodus ist an: Alles geht an die Testadresse, nicht an Kunden." : "Die Mails gehen sofort an die Empfänger. Gesendet ist gesendet.", chosen.size === 1 ? "Mail senden" : "Mails senden", true))) return;
     const r = await act(() => api("POST", "/api/outbox/bulk", { action, ids: [...chosen] }));
     const bad = r.results.filter((x) => x.status === "error").length;
     toast(bad ? bad + " Fehler, Rest erledigt" : "Erledigt: " + r.results.length, !!bad);
@@ -921,7 +1020,7 @@ async function pageTemplateForm(id) {
   field("Gruß", closing), err,
   ro ? null : h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),
     h("a", { class: "btn ghost", href: "#/mail/vorlagen" }, "Abbrechen"),
-    id && !t.used_by ? h("button", { type: "button", class: "btn danger", onclick: async () => { if (!confirm("Vorlage löschen?")) return; await act(() => api("DELETE", "/api/templates/" + id), "Gelöscht"); location.hash = "#/mail/vorlagen"; } }, "Löschen") : null));
+    id && !t.used_by ? h("button", { type: "button", class: "btn danger", onclick: async () => { if (!(await confirmDanger("Vorlage „" + t.name + "“ löschen?", "Die Vorlage wird von keiner Routine benutzt. Das lässt sich nicht rückgängig machen.", "Vorlage löschen"))) return; await act(() => api("DELETE", "/api/templates/" + id), "Gelöscht"); location.hash = "#/mail/vorlagen"; } }, "Löschen") : null));
   return h("div", {}, pageHead(id ? t.name : "Neue Vorlage", "Rechts siehst du die Mail mit Beispieldaten, gesetzt nach DIN 5008."),
     h("div", { class: "grid g2" }, h("div", { class: "card" }, form), h("div", { class: "card" }, h("h2", {}, "Vorschau"), prev)));
 }
@@ -953,7 +1052,7 @@ async function pageContacts() {
         h("tbody", {}, d.contacts.map((c) => h("tr", { class: "click", onclick: () => fill(c) },
           h("td", {}, [c.title, c.first_name, c.last_name].filter(Boolean).join(" ") || "–"), h("td", {}, c.email), h("td", {}, c.company || "–"),
           h("td", {}, c.address === "du" ? "du" : "Sie", c.no_reminders ? h("span", { class: "badge warn", style: { marginLeft: "6px" } }, "keine Erinnerungen") : null),
-          h("td", {}, can("staff") ? h("button", { class: "btn sm ghost", onclick: async (e) => { e.stopPropagation(); if (!confirm("Kontakt löschen?")) return; await act(() => api("DELETE", "/api/contacts/" + encodeURIComponent(c.email)), "Gelöscht"); render(); } }, "Löschen") : null)))))
+          h("td", {}, can("staff") ? h("button", { class: "btn sm ghost", onclick: async (e) => { e.stopPropagation(); if (!(await confirmDanger("Kontakt „" + c.email + "“ löschen?", "Anrede und Einstellungen für diese Adresse gehen verloren.", "Kontakt löschen"))) return; await act(() => api("DELETE", "/api/contacts/" + encodeURIComponent(c.email)), "Gelöscht"); render(); } }, "Löschen") : null)))))
         : emptyState("Keine Kontakte", "Ohne Kontakt nutzt die Software den Namen aus der Mail: „Guten Tag Anna Becker,“.")),
       can("staff") ? h("div", { class: "card" }, h("h2", {}, "Kontakt anlegen oder ändern"), form) : null));
 }
@@ -1006,7 +1105,7 @@ async function pageTeam() {
         sel.onchange = () => save(!!u.active); mb.onchange = () => save(!!u.active);
         const newId = h("button", { class: "btn sm" }, u.has_access_id ? "Neue ID" : "ID erzeugen");
         newId.onclick = async () => {
-          if (u.has_access_id && !confirm("Neue Zugangs-ID für " + u.name + "? Die bisherige ID funktioniert dann sofort nicht mehr" + (self ? "." : " und " + u.name + " wird abgemeldet."))) return;
+          if (u.has_access_id && !(await confirmDanger("Neue Zugangs-ID für " + u.name + " ausgeben?", "Die bisherige ID funktioniert dann sofort nicht mehr" + (self ? "." : " und " + u.name + " wird abgemeldet."), "Neue ID ausgeben"))) return;
           const r = await act(() => api("POST", "/api/users/" + u.id + "/access"));
           result.replaceChildren(accessCards([r], "Neue Zugangs-ID"));
           result.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1026,7 +1125,7 @@ async function pageTeam() {
   return h("div", {}, pageHead("Team", "Jeder Mitarbeiter bekommt seine persönliche Unitpool-Zugangs-ID. Sie ist Benutzername und Passwort in einem."),
     h("div", { class: "card", style: { marginBottom: "16px" } }, h("h2", {}, "Mitarbeiter anlegen"),
       h("p", { class: "small muted" }, "Name, E-Mail-Adresse (= Postfach, aus dem Erinnerungen gehen) und Rolle. Die Zugangs-IDs erscheinen danach einmalig zum Drucken oder Kopieren."),
-      rowsBox, h("div", { class: "row" }, h("button", { class: "btn sm ghost", onclick: addRow }, icon("plus"), "Weitere Zeile"), create), err, result),
+      rowsBox, h("div", { class: "row" }, h("button", { class: "btn sm ghost", onclick: addRow }, icon("plus"), "Zeile hinzufügen"), create), err, result),
     h("div", { class: "card flush scroll-x" }, h("h2", {}, "Konten"), accounts));
 }
 
@@ -1132,7 +1231,7 @@ async function claudeAccessCard() {
     h("p", { class: "small muted" }, "Mit einem persönlichen Schlüssel bedient Claude Code oder Claude Desktop diese Software: Lagebild, Routinen anlegen und starten, Freigaben, Not-Aus."),
     d.keys.length ? h("ul", { class: "list", style: { margin: "0 -18px 10px" } }, d.keys.map((k) => h("li", {},
       h("div", { class: "grow" }, h("div", { class: "title" }, k.name), h("div", { class: "sub" }, k.prefix, "… · erstellt ", fmtDate(k.created), " · zuletzt genutzt ", k.last_used ? fmtRel(k.last_used) : "nie")),
-      h("button", { class: "btn sm danger", onclick: async () => { if (!confirm("Schlüssel „" + k.name + "“ widerrufen? Claude verliert sofort den Zugang.")) return; await act(() => api("DELETE", "/api/keys/" + k.id), "Widerrufen"); render(); } }, "Widerrufen")))) : null,
+      h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDanger("API-Schlüssel „" + k.name + "“ widerrufen?", "Claude verliert mit diesem Schlüssel sofort den Zugang.", "Schlüssel widerrufen"))) return; await act(() => api("DELETE", "/api/keys/" + k.id), "Widerrufen"); render(); } }, "Widerrufen")))) : null,
     h("div", { class: "row" }, name, make), out);
 }
 
@@ -1154,6 +1253,7 @@ const ROUTES = [
   [/^#\/mail\/kontakte$/, pageContacts, "#/mail/kontakte", "mail"],
   [/^#\/datenbank$/, pageDatabase, "#/datenbank", "db"],
   [/^#\/kalender$/, pageCalendar, "#/kalender", "cal"],
+  [/^#\/kalender\/termin\/(neu|\d+)$/, pageEventForm, "#/kalender", "cal"],
   [/^#\/team$/, pageTeam, "#/team", "admin"],
   [/^#\/protokoll$/, pageAudit, "#/protokoll", "admin"],
   [/^#\/einstellungen$/, pageSettings, "#/einstellungen", "admin"],
@@ -1161,8 +1261,13 @@ const ROUTES = [
 const OLD = /^#\/(routinen|freigaben|laeufe|vorlagen|kontakte)(.*)$/;   // Adressen aus Version 0.4
 
 let renderSeq = 0;
+const loadbar = document.body.appendChild(h("div", { class: "loadbar", "aria-hidden": "true" }));
 async function render(quiet) {
   const seq = ++renderSeq;
+  const slow = quiet ? null : setTimeout(() => loadbar.classList.add("on"), 150);
+  try { await renderInner(quiet, seq); } finally { clearTimeout(slow); if (seq === renderSeq) loadbar.classList.remove("on"); }
+}
+async function renderInner(quiet, seq) {
   if (!quiet) { clearInterval(refreshTimer); stopChatPoll(); }
   if (!ME || !ME.user) {
     clearInterval(refreshTimer); stopChatPoll();
