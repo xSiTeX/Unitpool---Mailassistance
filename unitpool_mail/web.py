@@ -10,11 +10,19 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import VERSION, assistant, auth, chat, compose, config, db, engine, providers
+from urllib.parse import quote, unquote
+
+from . import VERSION, assistant, auth, calendar_, chat, compose, config, db, engine, providers
 
 COOKIE = "up_session"
 SETUP_TOKEN = None
 ROUTES = []
+
+
+class FileResponse:
+    """Datei-Download: immer als Anhang, außer bei harmlosen Bildformaten."""
+    def __init__(self, data, ctype, name, inline=False):
+        self.data, self.ctype, self.name, self.inline = data, ctype, name, inline
 
 
 class ApiError(Exception):
@@ -54,7 +62,7 @@ def body_str(b, key, maxlen=20000):
 def chat_call(fn, *a):
     try:
         return fn(*a)
-    except chat.ChatError as e:
+    except (chat.ChatError, calendar_.CalendarError) as e:
         raise ApiError(str(e), e.code)
 
 
@@ -63,7 +71,8 @@ def hub(h, user, b, q):
     chans = chat.channels(user)
     latest = db.q("""SELECT m.id, m.channel_id, m.author, m.body, m.created, m.bot FROM messages m
                      JOIN channels c ON c.id=m.channel_id WHERE c.kind='channel' AND c.archived=0
-                     ORDER BY m.id DESC LIMIT 6""")
+                     AND (c.private=0 OR EXISTS(SELECT 1 FROM channel_members x WHERE x.channel_id=c.id AND x.user_id=?))
+                     ORDER BY m.id DESC LIMIT 6""", (user["id"],))
     week = db.now() - 7 * 86400
     return {"unread": sum(c["unread"] for c in chans),
             "unread_channels": [c for c in chans if c["unread"]][:5],
@@ -71,7 +80,8 @@ def hub(h, user, b, q):
             "mail": {"pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"],
                      "active": db.one("SELECT COUNT(*) AS n FROM routines WHERE status='active'")["n"],
                      "sent_week": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='sent' AND sent_at>?", (week,))["n"]},
-            "team": db.one("SELECT COUNT(*) AS n FROM users WHERE active=1")["n"]}
+            "team": db.one("SELECT COUNT(*) AS n FROM users WHERE active=1")["n"],
+            "events": calendar_.upcoming(user, 5)}
 
 
 @route("GET", "/api/chat", "viewer")
@@ -80,9 +90,73 @@ def chat_list(h, user, b, q):
     return {"channels": chat.channels(user), "people": people, "claude": assistant.available()[0]}
 
 
-@route("POST", "/api/chat/channels", "staff")
+@route("POST", "/api/chat/channels", "viewer")
 def chat_new(h, user, b, q):
-    return {"id": chat_call(chat.create_channel, user, body_str(b, "name", 60), body_str(b, "topic", 200))}
+    private = bool(b.get("private"))
+    if not private:
+        need(user, "staff")   # Kanäle für alle legen Mitarbeiter und Admins an, Gruppen darf jeder
+    return {"id": chat_call(chat.create_channel, user, body_str(b, "name", 60), body_str(b, "topic", 200),
+                            private, b.get("members") or [])}
+
+
+@route("GET", r"/api/chat/(\d+)/members", "viewer")
+def chat_members(h, user, b, q, cid):
+    return chat_call(chat.members, user, cid)
+
+
+@route("PUT", r"/api/chat/(\d+)/members", "viewer")
+def chat_members_set(h, user, b, q, cid):
+    chat_call(chat.update_members, user, cid, b.get("members") or [])
+    return chat_call(chat.members, user, cid)
+
+
+@route("GET", r"/api/chat/(\d+)/files", "viewer")
+def chat_files(h, user, b, q, cid):
+    return {"files": chat_call(chat.channel_files, user, cid)}
+
+
+@route("POST", r"/api/chat/(\d+)/files", "viewer")
+def chat_upload(h, user, b, q, cid):
+    if "_raw" not in b:
+        raise ApiError("Datei fehlt.")
+    return chat_call(chat.upload, user, cid, b.get("_name"), b["_raw"], b.get("_caption") or "")
+
+
+@route("GET", r"/api/files/(\d+)", "viewer")
+def file_get(h, user, b, q, fid):
+    f, data = chat_call(chat.get_file, user, fid)
+    inline = f["ctype"] in chat.INLINE_TYPES and (q.get("inline") or [""])[0] == "1"
+    return FileResponse(data, f["ctype"] if inline else "application/octet-stream", f["name"], inline)
+
+
+# ================================================================ Kalender
+@route("GET", "/api/calendar", "viewer")
+def cal_list(h, user, b, q):
+    one = lambda k: (q.get(k) or [None])[0]
+    people = db.q("SELECT id, name FROM users WHERE active=1 ORDER BY name")
+    return {"events": chat_call(calendar_.events, user, one("start"), one("end"), one("person")),
+            "people": people, "kinds": calendar_.KINDS}
+
+
+@route("GET", r"/api/calendar/(\d+)", "viewer")
+def cal_get(h, user, b, q, eid):
+    return chat_call(calendar_.get, user, eid)
+
+
+@route("POST", "/api/calendar", "viewer")
+def cal_create(h, user, b, q):
+    return chat_call(calendar_.save, user, b)
+
+
+@route("PUT", r"/api/calendar/(\d+)", "viewer")
+def cal_update(h, user, b, q, eid):
+    return chat_call(calendar_.save, user, b, eid)
+
+
+@route("DELETE", r"/api/calendar/(\d+)", "viewer")
+def cal_delete(h, user, b, q, eid):
+    chat_call(calendar_.delete, user, eid)
+    return {"ok": True}
 
 
 @route("DELETE", r"/api/chat/(\d+)", "admin")
@@ -666,7 +740,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
                              "frame-src 'self' data:; frame-ancestors 'none'")
-        self.send_header("Cache-Control", "no-store" if ctype.startswith("application/json") else "no-cache")
+        self.send_header("Cache-Control", "no-store" if ctype.startswith("application/json") or self.path.startswith("/api/files/") else "no-cache")
         for k, v in self.extra_headers:
             self.send_header(k, v)
         self.end_headers()
@@ -704,7 +778,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not bearer and self.headers.get("X-Requested-With") != "unitpool":
                     raise ApiError("Ungültige Anfrage.", 403)
                 n = int(self.headers.get("Content-Length") or 0)
-                if n > 1_000_000:
+                if (self.headers.get("Content-Type") or "").startswith("application/octet-stream"):
+                    if n > chat.MAX_FILE:   # Datei-Upload als rohe Bytes, Name im Kopf (URL-kodiert)
+                        raise ApiError("Die Datei ist zu groß (höchstens 25 MB).", 413)
+                    body = {"_raw": self.rfile.read(n) if n else b"",
+                            "_name": unquote(self.headers.get("X-Filename") or ""),
+                            "_caption": unquote(self.headers.get("X-Caption") or "")[:chat.MAX_BODY]}
+                    n = 0
+                elif n > 1_000_000:
                     raise ApiError("Anfrage zu groß.", 413)
                 if n:
                     try:
@@ -724,8 +805,15 @@ class Handler(BaseHTTPRequestHandler):
                 if m == method and hit:
                     if role:
                         need(user, role)
-                    args = [int(a) if a.isdigit() else a for a in hit.groups()]
-                    self.send(200, fn(self, user, body, parse_qs(url.query), *args))
+                    args = [int(a) if a and a.isdigit() else a for a in hit.groups()]
+                    res = fn(self, user, body, parse_qs(url.query), *args)
+                    if isinstance(res, FileResponse):
+                        disp = "inline" if res.inline else "attachment"
+                        self.extra_headers.append(("Content-Disposition", "%s; filename*=UTF-8''%s" % (disp, quote(res.name))))
+                        self.extra_headers.append(("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox"))
+                        self.send(200, res.data, res.ctype)
+                    else:
+                        self.send(200, res)
                     return
             raise ApiError("Unbekannte Adresse.", 404)
         except ApiError as e:

@@ -58,6 +58,14 @@ const ICONS = {
   grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   chat: "M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.9A8 8 0 1 1 21 12z",
   mail: "M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM3 7l9 6 9-6",
+  calendar: "M5 5h14a1 1 0 0 1 1 1v14H4V6a1 1 0 0 1 1-1zM4 10h16M8 3v4M16 3v4",
+  database: "M12 3c4.4 0 8 1.3 8 3s-3.6 3-8 3-8-1.3-8-3 3.6-3 8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  lock: "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
+  clip: "M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8",
+  download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  x: "M18 6 6 18M6 6l12 12",
+  chevl: "M15 18l-6-6 6-6",
+  chevr: "M9 18l6-6-6-6",
 };
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
@@ -174,46 +182,68 @@ function authPage(kind) {
   return h("div", { class: "auth" }, h("div", { class: "card" }, brand, h("h1", {}, title), h("p", { class: "muted" }, sub), h("div", { style: { height: "14px" } }), form, switcher));
 }
 
-// ------------------------------------------------------------ Rahmen: Umgebung mit Apps
+// ------------------------------------------------------------ Rahmen: Umgebung mit Tabs
 const APPS = [
   { id: "hub", label: "Start", icon: "grid", href: "#/", role: "viewer", desc: "Überblick über alles" },
-  { id: "chat", label: "Chat", icon: "chat", href: "#/chat", role: "viewer", desc: "Kanäle, Direktnachrichten und Claude" },
   { id: "mail", label: "Mail-Assistant", icon: "mail", href: "#/mail", role: "viewer", desc: "Routinen, Erinnerungen und Freigaben" },
-  { id: "admin", label: "Verwaltung", icon: "shield", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen" },
+  { id: "chat", label: "Chat", icon: "chat", href: "#/chat", role: "viewer", desc: "Kanäle, Gruppen, Dateien und Claude" },
+  { id: "db", label: "Datenbank", icon: "database", href: "#/datenbank", role: "viewer", desc: "Eure Firmendaten an einem Ort" },
+  { id: "cal", label: "Kalender", icon: "calendar", href: "#/kalender", role: "viewer", desc: "Termine für dich und das Team" },
+  { id: "admin", label: "Verwaltung", icon: "gear", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen" },
 ];
 const SUBNAV = {
-  mail: [["#/mail", "Übersicht", "home", "viewer"], ["#/mail/routinen", "Routinen", "repeat", "viewer"], ["#/mail/freigaben", "Freigaben", "inbox", "viewer"],
-    ["#/mail/laeufe", "Läufe", "list", "viewer"], ["#/mail/vorlagen", "Vorlagen", "file", "viewer"], ["#/mail/kontakte", "Kontakte", "book", "viewer"]],
-  admin: [["#/team", "Team und Zugänge", "users", "admin"], ["#/protokoll", "Protokoll", "list", "viewer"], ["#/einstellungen", "Einstellungen", "gear", "viewer"]],
+  mail: [["#/mail", "Übersicht", "viewer"], ["#/mail/routinen", "Routinen", "viewer"], ["#/mail/freigaben", "Freigaben", "viewer"],
+    ["#/mail/laeufe", "Läufe", "viewer"], ["#/mail/vorlagen", "Vorlagen", "viewer"], ["#/mail/kontakte", "Kontakte", "viewer"]],
+  admin: [["#/team", "Team und Zugänge", "admin"], ["#/protokoll", "Protokoll", "viewer"], ["#/einstellungen", "Einstellungen", "viewer"]],
 };
 const countBadge = (n, label) => n ? h("span", { class: "count", "aria-label": n + " " + label }, n > 99 ? "99+" : n) : null;
 function appCount(id) { return id === "chat" ? countBadge(ME.unread, "ungelesen") : id === "mail" ? countBadge(ME.pending, "offen") : null; }
 
+function openDialog(title, body, actions) {
+  const dlg = h("dialog", { class: "dlg", "aria-label": title },
+    h("div", { class: "dlg-h" }, h("h2", {}, title), h("button", { type: "button", class: "btn sm ghost", "aria-label": "Schließen", onclick: () => dlg.close() }, icon("x"))),
+    h("div", { class: "dlg-b" }, body), actions ? h("div", { class: "dlg-f" }, actions) : null);
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  return dlg;
+}
+
 function shell(content, active, app) {
-  const nav = h("nav", { class: "nav", "aria-label": "Apps" }, APPS.filter((a) => can(a.role)).map((a) => {
-    const on = a.id === app;
-    const link = h("a", { href: a.href, class: "app-link" + (on ? " on" : ""), "aria-current": on && active === a.href ? "page" : null },
-      icon(a.icon), h("span", { class: "lbl" }, a.label), appCount(a.id));
-    const sub = on && SUBNAV[a.id] ? h("div", { class: "subnav" }, SUBNAV[a.id].filter((n) => can(n[3])).map(([href, label, ic]) =>
-      h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, icon(ic), h("span", { class: "lbl" }, label),
-        href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null))) : null;
-    return [link, sub];
-  }));
+  const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => can(a.role)).map((a) =>
+    h("a", { href: a.href, class: "tab" + (a.id === app ? " on" : ""), "aria-current": a.id === app ? "page" : null },
+      icon(a.icon), h("span", { class: "lbl" }, a.label), appCount(a.id))));
+  const sub = SUBNAV[app] ? h("nav", { class: "subbar", "aria-label": "Unterbereiche" }, SUBNAV[app].filter((n) => can(n[2])).map(([href, label]) =>
+    h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, label,
+      href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null))) : null;
   const kill = ME.kill_switch
     ? (can("admin") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
-    : (can("staff") ? h("button", { class: "btn sm danger", onclick: () => toggleKill(true), title: "Hält sofort alle Routinen und jeden Mail-Versand an" }, icon("stop"), "Not-Aus") : null);
-  const side = h("aside", { class: "side" },
-    h("a", { href: "#/", class: "brand", style: { textDecoration: "none" } }, h("div", { class: "brand-mark" }, "U"), h("div", {}, h("div", { class: "brand-name" }, ME.company || "Unitpool"), h("div", { class: "brand-sub" }, "Umgebung"))),
-    nav,
-    h("div", { class: "side-foot" }, kill,
-      h("div", { class: "who" }, h("b", {}, ME.user.name), ROLE[ME.user.role], " · ",
-        h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("POST", "/api/logout"); ME = null; location.hash = "#/"; render(); } }, "Abmelden"))));
+    : (can("staff") ? h("button", { class: "btn sm danger", onclick: () => toggleKill(true), title: "Hält sofort alle Routinen und jeden Mail-Versand an" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
+  const top = h("header", { class: "topbar" },
+    h("a", { href: "#/", class: "brand", "aria-label": "Start" }, h("div", { class: "brand-mark" }, "U"), h("div", { class: "brand-txt" }, h("div", { class: "brand-name" }, ME.company || "Unitpool"), h("div", { class: "brand-sub" }, "Umgebung"))),
+    tabs,
+    h("div", { class: "top-r" }, kill,
+      h("div", { class: "me" }, h("b", {}, ME.user.name), h("span", {}, ROLE[ME.user.role], " · ",
+        h("a", { href: "#", onclick: async (e) => { e.preventDefault(); await api("POST", "/api/logout"); ME = null; location.hash = "#/"; render(); } }, "Abmelden")))));
   const banners = [];
   if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, keine Mail wird verschickt."));
   if (app === "mail" && ME.test_mode) banners.push(h("div", { class: "banner warn" }, "Testmodus: Alle Mails gehen an die Testadresse aus den Einstellungen, nicht an Kunden."));
   if (app === "mail" && ME.provider === "demo") banners.push(h("div", { class: "banner info" }, "Demo-Daten: Postfach und Versand sind simuliert. Microsoft 365 wird in der Server-Konfiguration angebunden."));
-  return h("div", { class: "app" + (app === "chat" ? " is-chat" : "") }, side, h("main", { class: "main" }, banners, h("div", { class: "page" }, content)));
+  return h("div", { class: "env" + (app === "chat" ? " is-chat" : "") }, top, sub, banners, h("main", { class: "main" }, h("div", { class: "page" + (app === "cal" ? " wide" : "") }, content)));
 }
+
+// ------------------------------------------------------------ Datum
+const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+const MONTHS = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
+const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const startOfWeek = (d) => addDays(startOfDay(d), -((d.getDay() + 6) % 7));
+const dayKey = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+const parseDay = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : startOfDay(new Date()); };
+const sec = (d) => Math.floor(d.getTime() / 1000);
+const wdName = (d) => WD[(d.getDay() + 6) % 7];
+function fmtSize(n) { return n < 1024 ? n + " B" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1).replace(".", ",") + " MB"; }
+function evTime(e) { return e.all_day ? "ganztägig" : fmtTime(e.start) + "–" + fmtTime(e.end); }
 
 // ------------------------------------------------------------ Start (Hub)
 async function pageHub() {
@@ -221,50 +251,126 @@ async function pageHub() {
   ME.unread = d.unread; ME.pending = d.mail.pending;
   const hour = new Date().getHours();
   const hello = (hour < 11 ? "Guten Morgen" : hour < 18 ? "Hallo" : "Guten Abend") + ", " + ME.user.name.split(" ")[0];
+  const next = d.events[0];
   const facts = {
     chat: d.unread ? d.unread + " ungelesen" : "alles gelesen",
     mail: d.mail.pending ? d.mail.pending + " warten auf Freigabe" : d.mail.active + " Routinen aktiv",
+    db: "in Vorbereitung",
+    cal: next ? "Nächster: " + wdName(new Date(next.start * 1000)) + " " + (next.all_day ? fmtDate(next.start) : fmtTime(next.start) + " Uhr") : "keine Termine",
     admin: d.team + " Personen im Team",
   };
   const tiles = h("div", { class: "tiles" }, APPS.filter((a) => a.id !== "hub" && can(a.role)).map((a) =>
-    h("a", { href: a.href, class: "tile" + ((a.id === "chat" && d.unread) || (a.id === "mail" && d.mail.pending) ? " hot" : "") },
+    h("a", { href: a.href, class: "tile" + ((a.id === "chat" && d.unread) || (a.id === "mail" && d.mail.pending) ? " hot" : "") + (a.id === "db" ? " soon" : "") },
       h("div", { class: "tile-ic" }, icon(a.icon)), h("div", { class: "tile-t" }, a.label), h("div", { class: "tile-d" }, a.desc),
       h("div", { class: "tile-f" }, facts[a.id]))),
     h("a", { href: "#/chat/claude", class: "tile" }, h("div", { class: "tile-ic" }, icon("spark")), h("div", { class: "tile-t" }, "Claude fragen"),
       h("div", { class: "tile-d" }, "Dein privater Chat mit Claude"), h("div", { class: "tile-f" }, ME.assistant && ME.assistant.ok ? "bereit" : "noch nicht eingerichtet")));
   const latest = d.latest.length ? h("ul", { class: "list" }, d.latest.map((m) => h("li", {},
     h("div", { class: "grow" }, h("a", { href: "#/chat/" + m.channel_id, class: "title" }, m.author || "?", m.bot ? " (KI)" : ""),
-      h("div", { class: "sub clip" }, m.body)), h("span", { class: "small muted" }, fmtRel(m.created)))))
+      h("div", { class: "sub clip" }, m.body || "Datei")), h("span", { class: "small muted" }, fmtRel(m.created)))))
     : emptyState("Noch ruhig im Chat", "Schreib die erste Nachricht in #allgemein.", h("a", { class: "btn", href: "#/chat" }, "Zum Chat"));
+  const events = d.events.length ? h("ul", { class: "list" }, d.events.map((e) => { const s = new Date(e.start * 1000); return h("li", {},
+    h("span", { class: "ev-dot k-" + e.kind }),
+    h("div", { class: "grow" }, h("a", { href: "#/kalender?d=" + dayKey(s), class: "title" }, e.title),
+      h("div", { class: "sub" }, wdName(s), " ", fmtDate(e.start), ", ", evTime(e), e.location ? " · " + e.location : ""))); }))
+    : emptyState("Keine Termine", "Trag deinen ersten Termin ein.", can("staff") ? h("a", { class: "btn", href: "#/kalender" }, "Zum Kalender") : null);
   const stat = (v, l, href) => h("a", { class: "stat", href, style: { textDecoration: "none", color: "inherit" } }, h("div", { class: "v" }, v), h("div", { class: "l" }, l));
   scheduleRefresh(20000);
   return h("div", {},
     pageHead(hello, "Alles von " + (ME.company || "Unitpool") + " an einem Ort."),
     tiles,
-    h("div", { class: "grid g2", style: { marginTop: "18px" } },
+    h("div", { class: "hub-grid" },
+      h("div", { class: "card flush" }, h("h2", {}, "Deine nächsten Termine"), events),
       h("div", { class: "card flush" }, h("h2", {}, "Neu im Chat"), latest),
       h("div", { class: "card" }, h("h2", {}, "Mail-Assistant"),
         h("div", { class: "stats", style: { marginBottom: 0, gridTemplateColumns: "repeat(3, minmax(0, 1fr))" } }, stat(d.mail.active, "aktive Routinen", "#/mail/routinen"),
           stat(d.mail.pending, "warten auf Freigabe", "#/mail/freigaben"), stat(d.mail.sent_week, "gesendet (7 Tage)", "#/mail/laeufe")))));
 }
 
+// ------------------------------------------------------------ Datenbank (Platzhalter)
+async function pageDatabase() {
+  return h("div", {}, pageHead("Datenbank", "Der Platz für eure eigene Firmendatenbank ist reserviert."),
+    h("div", { class: "card" }, h("div", { class: "empty" }, h("div", { class: "tile-ic", style: { margin: "0 auto 12px" } }, icon("database")),
+      h("b", {}, "In Vorbereitung"),
+      h("div", {}, "Wie die Datenbank aussieht, legt ihr noch fest. Zum Beispiel Kunden, Aufträge, Artikel oder Projekte, mit Suche, Filtern und Verknüpfung zu Chat, Kalender und Mail-Assistant."))));
+}
+
 // ------------------------------------------------------------ Chat
 let chatState = { id: null, last: 0, timer: null };
 function stopChatPoll() { clearInterval(chatState.timer); chatState.timer = null; }
+const IMG_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+async function uploadFile(cid, file, caption) {
+  if (file.size > 25 * 1024 * 1024) throw new Error(file.name + " ist größer als 25 MB.");
+  const r = await fetch("/api/chat/" + cid + "/files", { method: "POST", credentials: "same-origin", body: file,
+    headers: { "X-Requested-With": "unitpool", "Content-Type": "application/octet-stream", "X-Filename": encodeURIComponent(file.name), "X-Caption": encodeURIComponent(caption || "") } });
+  let d = {}; try { d = await r.json(); } catch (e) { /* leer */ }
+  if (!r.ok) throw new Error(d.error || ("Fehler " + r.status));
+  return d;
+}
+
+function fileChip(f) {
+  const url = "/api/files/" + f.id;
+  return h("div", { class: "file" },
+    IMG_TYPES.has(f.type) ? h("a", { href: url, download: f.name, class: "file-img" }, h("img", { src: url + "?inline=1", alt: f.name, loading: "lazy" })) : null,
+    h("a", { href: url, download: f.name, class: "file-chip", title: "Herunterladen" }, icon("file"), h("span", { class: "clip" }, f.name), h("span", { class: "small muted" }, fmtSize(f.size || 0)), icon("download")));
+}
+
+function peoplePicker(people, selected, disabled) {
+  const box = h("div", { class: "pick" }, people.map((p) => h("label", { class: "pick-i" },
+    h("input", { type: "checkbox", value: p.id, checked: selected.has(p.id), disabled: !!disabled }), h("span", {}, p.name))));
+  box.values = () => [...box.querySelectorAll("input:checked")].map((i) => Number(i.value));
+  return box;
+}
+
+function newChannelDialog(isPrivate, people) {
+  const name = h("input", { type: "text", placeholder: isPrivate ? "lager-team" : "angebote", maxlength: 40 });
+  const topic = h("input", { type: "text", placeholder: "Worum geht es hier?", maxlength: 200 });
+  const pick = isPrivate ? peoplePicker(people, new Set()) : null;
+  const err = h("div", { class: "err", role: "alert" });
+  const ok = h("button", { class: "btn primary", onclick: async () => {
+    err.textContent = "";
+    try {
+      const r = await api("POST", "/api/chat/channels", { name: name.value, topic: topic.value, private: isPrivate, members: pick ? pick.values() : [] });
+      dlg.close(); toast(isPrivate ? "Gruppe angelegt" : "Kanal angelegt"); location.hash = "#/chat/" + r.id;
+    } catch (e) { err.textContent = e.message; }
+  } }, isPrivate ? "Gruppe anlegen" : "Kanal anlegen");
+  const dlg = openDialog(isPrivate ? "Neue Gruppe" : "Neuer Kanal für alle", [
+    h("p", { class: "small muted" }, isPrivate ? "Nur die Mitglieder sehen die Gruppe, ihre Nachrichten und Dateien. Du bist automatisch dabei." : "Alle im Team sehen den Kanal."),
+    field("Name", name), field("Beschreibung (freiwillig)", topic), pick ? field("Mitglieder", pick) : null, err], [ok]);
+  name.focus();
+}
+
+async function membersDialog(cid, people, onChange) {
+  const m = await api("GET", "/api/chat/" + cid + "/members");
+  const pick = peoplePicker([{ id: ME.user.id, name: ME.user.name + " (du)" }, ...people], new Set(m.members.map((x) => x.id)), !m.can_edit);
+  const err = h("div", { class: "err", role: "alert" });
+  const save = m.can_edit ? h("button", { class: "btn primary", onclick: async () => {
+    err.textContent = "";
+    try { await api("PUT", "/api/chat/" + cid + "/members", { members: pick.values() }); dlg.close(); toast("Mitglieder gespeichert"); onChange(); }
+    catch (e) { err.textContent = e.message; }
+  } }, "Speichern") : null;
+  const dlg = openDialog("Mitglieder der Gruppe", [h("p", { class: "small muted" }, m.can_edit ? "Wer nicht mehr angehakt ist, sieht die Gruppe nicht mehr." : "Mitglieder ändert, wer die Gruppe angelegt hat, oder ein Admin."), pick, err], save ? [save] : null);
+}
+
+async function filesDialog(cid) {
+  const d = await api("GET", "/api/chat/" + cid + "/files");
+  openDialog("Dateien in diesem Chat", d.files.length ? h("ul", { class: "list", style: { margin: "0 -18px" } }, d.files.map((f) => h("li", {},
+    h("div", { class: "grow" }, h("a", { href: "/api/files/" + f.id, download: f.name, class: "title" }, f.name), h("div", { class: "sub" }, fmtSize(f.size), " · ", f.author || "?", " · ", fmtDT(f.created))))))
+    : emptyState("Noch keine Dateien", "Mit der Büroklammer oder per Ziehen ins Fenster legst du Dateien ab."));
+}
 
 async function pageChat(m) {
   const want = m && m[1];
-  const list = await api("GET", "/api/chat");
+  let list = await api("GET", "/api/chat");
   let cid = null;
-  if (want === "claude") { cid = (await api("POST", "/api/chat/claude")).id; history.replaceState(null, "", "#/chat/" + cid); list.channels = (await api("GET", "/api/chat")).channels; }
+  if (want === "claude") { cid = (await api("POST", "/api/chat/claude")).id; history.replaceState(null, "", "#/chat/" + cid); list = await api("GET", "/api/chat"); }
   else if (want) cid = Number(want);
   else { const first = list.channels.find((c) => c.kind === "channel"); cid = first ? first.id : null; }
 
   const chanLink = (c) => h("a", { href: "#/chat/" + c.id, class: "ch" + (c.id === cid ? " on" : "") + (c.unread ? " unread" : ""), "aria-current": c.id === cid ? "page" : null },
-    h("span", { class: "ch-n" }, c.kind === "channel" ? "# " + c.name : c.name), c.unread && c.id !== cid ? h("span", { class: "count" }, c.unread) : null);
-  const newChan = can("staff") ? h("button", { class: "btn sm ghost", title: "Neuen Kanal anlegen", "aria-label": "Neuen Kanal anlegen", onclick: async () => {
-    const name = prompt("Name des neuen Kanals (zum Beispiel lager oder angebote):"); if (!name) return;
-    const r = await act(() => api("POST", "/api/chat/channels", { name }), "Kanal angelegt"); location.hash = "#/chat/" + r.id; } }, icon("plus")) : null;
+    c.private ? icon("lock") : null, h("span", { class: "ch-n" }, c.kind === "channel" && !c.private ? "# " + c.name : c.name), c.unread && c.id !== cid ? h("span", { class: "count" }, c.unread) : null);
+  const plus = (label, fn) => h("button", { class: "btn sm ghost", title: label, "aria-label": label, onclick: fn }, icon("plus"));
   const people = h("select", { "aria-label": "Direktnachricht an", onchange: async (e) => {
     if (!e.target.value) return; const r = await act(() => api("POST", "/api/chat/dm", { user_id: Number(e.target.value) })); location.hash = "#/chat/" + r.id; } },
     h("option", { value: "" }, "Neue Nachricht an …"), list.people.map((p) => h("option", { value: p.id }, p.name)));
@@ -272,7 +378,10 @@ async function pageChat(m) {
   const rail = h("div", { class: "chat-rail" },
     h("a", { href: claudeCh ? "#/chat/" + claudeCh.id : "#/chat/claude", class: "ch claude" + (claudeCh && claudeCh.id === cid ? " on" : "") },
       icon("spark"), h("span", { class: "ch-n" }, "Claude"), claudeCh && claudeCh.unread && claudeCh.id !== cid ? h("span", { class: "count" }, claudeCh.unread) : null),
-    h("div", { class: "rail-h" }, h("span", {}, "Kanäle"), newChan), list.channels.filter((c) => c.kind === "channel").map(chanLink),
+    h("div", { class: "rail-h" }, h("span", {}, "Kanäle"), can("staff") ? plus("Neuen Kanal anlegen", () => newChannelDialog(false, list.people)) : null),
+    list.channels.filter((c) => c.kind === "channel" && !c.private).map(chanLink),
+    h("div", { class: "rail-h" }, h("span", {}, "Gruppen"), plus("Neue Gruppe anlegen", () => newChannelDialog(true, list.people))),
+    list.channels.filter((c) => c.kind === "channel" && c.private).map(chanLink),
     h("div", { class: "rail-h" }, h("span", {}, "Direkt")), list.channels.filter((c) => c.kind === "dm").map(chanLink),
     h("div", { class: "rail-pick" }, people));
 
@@ -290,18 +399,20 @@ async function pageChat(m) {
     feed.append(h("div", { class: "msg" + (grouped ? " cont" : "") + (msg.bot ? " bot" : "") },
       grouped ? null : h("div", { class: "msg-h" }, h("span", { class: "av" + (msg.bot ? " ai" : ""), "aria-hidden": "true" }, msg.bot ? icon("spark") : (msg.author || "?").slice(0, 1).toUpperCase()),
         h("b", {}, msg.author || "?"), msg.bot ? h("span", { class: "badge acc" }, "KI") : null, h("span", { class: "small muted" }, fmtTime(msg.created))),
-      h("div", { class: "msg-b" }, msg.body)));
+      msg.body ? h("div", { class: "msg-b" }, msg.body) : null,
+      msg.file_id ? h("div", { class: "msg-f" }, fileChip({ id: msg.file_id, name: msg.file_name, size: msg.file_size, type: msg.file_type })) : null));
     lastAuthor = who; lastAt = msg.created; chatState.last = Math.max(chatState.last, msg.id);
   };
   stopChatPoll();
   chatState = { id: cid, last: 0, timer: null };
   data.messages.forEach(addMsg);
   if (!data.messages.length) feed.append(emptyState(ch.kind === "claude" ? "Frag Claude etwas" : "Noch keine Nachrichten",
-    ch.kind === "claude" ? "Zum Beispiel: Formuliere eine freundliche Erinnerung an einen Kunden. Claude sieht hier auch das Lagebild des Mail-Assistenten." : "Schreib die erste Nachricht. Mit @claude holst du Claude dazu."));
+    ch.kind === "claude" ? "Zum Beispiel: Formuliere eine freundliche Erinnerung an einen Kunden. Claude sieht hier auch das Lagebild des Mail-Assistenten." : "Schreib die erste Nachricht oder leg eine Datei ab. Mit @claude holst du Claude dazu."));
   const setBusy = (b) => { typing.textContent = b ? "Claude schreibt …" : ""; };
   setBusy(data.claude_busy);
 
-  const box = h("textarea", { rows: 1, placeholder: ch.kind === "claude" ? "Nachricht an Claude" : "Nachricht an " + (ch.kind === "channel" ? "#" + ch.name : ch.name) + " (@claude holt Claude dazu)", "aria-label": "Nachricht", maxlength: 4000 });
+  const target = ch.kind === "claude" ? "Claude" : ch.kind === "channel" ? "#" + ch.name : ch.name;
+  const box = h("textarea", { rows: 1, placeholder: "Nachricht an " + target + (ch.kind === "claude" ? "" : " (@claude holt Claude dazu)"), "aria-label": "Nachricht", maxlength: 4000 });
   const grow = () => { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 180) + "px"; };
   const sendBtn = h("button", { class: "btn primary", type: "submit", "aria-label": "Senden", title: "Senden (Enter)" }, icon("send"));
   const poll = async () => {
@@ -313,26 +424,150 @@ async function pageChat(m) {
       setBusy(r.claude_busy);
     } catch (e) { /* nächster Versuch */ }
   };
+  const sendFiles = async (files) => {
+    for (const f of files) {
+      try { typing.textContent = "Lade " + f.name + " hoch …"; await uploadFile(cid, f, ""); }
+      catch (e) { toast(e.message, true); }
+    }
+    typing.textContent = ""; await poll(); feed.scrollTop = feed.scrollHeight;
+  };
+  const fileIn = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { sendFiles([...fileIn.files]); fileIn.value = ""; } });
+  const attach = ch.kind === "claude" ? null : h("button", { type: "button", class: "btn", "aria-label": "Datei ablegen", title: "Datei ablegen (bis 25 MB)", onclick: () => fileIn.click() }, icon("clip"));
   const form = h("form", { class: "composer", onsubmit: async (e) => {
     e.preventDefault(); const body = box.value.trim(); if (!body) return;
     sendBtn.disabled = true;
     try { await api("POST", "/api/chat/" + cid + "/messages", { body }); box.value = ""; grow(); await poll(); feed.scrollTop = feed.scrollHeight; }
     catch (ex) { toast(ex.message, true); }
     sendBtn.disabled = false; box.focus();
-  } }, box, sendBtn);
+  } }, attach, fileIn, box, sendBtn);
   box.addEventListener("input", grow);
   box.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
   chatState.timer = setInterval(poll, 3000);
 
-  const archive = ch.kind === "channel" && can("admin") ? h("button", { class: "btn sm ghost", onclick: async () => {
-    if (!confirm("Kanal #" + ch.name + " archivieren? Er verschwindet für alle aus der Liste.")) return;
-    await act(() => api("DELETE", "/api/chat/" + cid), "Archiviert"); location.hash = "#/chat"; } }, "Archivieren") : null;
-  const head = h("div", { class: "chat-head" }, h("div", { class: "grow" }, h("h1", {}, ch.kind === "channel" ? "# " + ch.name : ch.name),
-    h("div", { class: "small muted" }, ch.kind === "claude" ? "Privat. Claude liest mit, versendet aber nichts und speichert nichts." : ch.kind === "dm" ? "Direktnachricht" : ch.topic || "Team-Kanal")), archive);
+  const actions = [];
+  if (ch.private) actions.push(h("button", { class: "btn sm", onclick: () => membersDialog(cid, list.people, () => render()) }, icon("users"), "Mitglieder"));
+  if (ch.kind !== "claude") actions.push(h("button", { class: "btn sm", onclick: () => filesDialog(cid) }, icon("file"), "Dateien"));
+  if (ch.kind === "channel" && can("admin")) actions.push(h("button", { class: "btn sm ghost", onclick: async () => {
+    if (!confirm((ch.private ? "Gruppe " : "Kanal #") + ch.name + " archivieren? Er verschwindet für alle aus der Liste.")) return;
+    await act(() => api("DELETE", "/api/chat/" + cid), "Archiviert"); location.hash = "#/chat"; } }, "Archivieren"));
+  const sub = ch.kind === "claude" ? "Privat. Claude liest mit, versendet aber nichts und speichert nichts." : ch.kind === "dm" ? "Direktnachricht" : ch.private ? "Gruppe, nur für Mitglieder" + (ch.topic ? " · " + ch.topic : "") : ch.topic || "Kanal für alle";
+  const head = h("div", { class: "chat-head" }, h("div", { class: "grow" }, h("h1", {}, ch.kind === "channel" && !ch.private ? "# " + ch.name : ch.name), h("div", { class: "small muted" }, sub)), h("div", { class: "row" }, actions));
   const main = h("div", { class: "chat-main" }, head, feed, typing, form);
+  if (attach) {
+    main.addEventListener("dragover", (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); main.classList.add("drop"); } });
+    main.addEventListener("dragleave", (e) => { if (e.target === main) main.classList.remove("drop"); });
+    main.addEventListener("drop", (e) => { e.preventDefault(); main.classList.remove("drop"); if (e.dataTransfer.files.length) sendFiles([...e.dataTransfer.files]); });
+  }
   setTimeout(() => { feed.scrollTop = feed.scrollHeight; box.focus(); }, 0);
   ME.unread = Math.max(0, (ME.unread || 0) - ((list.channels.find((c) => c.id === cid) || {}).unread || 0));
   return h("div", { class: "chat" }, rail, main);
+}
+
+// ------------------------------------------------------------ Kalender
+function eventDialog(ev, day, people, kinds, onDone) {
+  const isNew = !ev, editable = isNew || ev.can_edit;
+  const s = ev ? new Date(ev.start * 1000) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), 9);
+  let e = ev ? new Date(ev.end * 1000) : new Date(day.getFullYear(), day.getMonth(), day.getDate(), 10);
+  if (ev && ev.all_day) e = addDays(e, -1);
+  const dis = !editable;
+  const title = h("input", { type: "text", value: ev ? ev.title : "", placeholder: "Kundengespräch Müller GmbH", maxlength: 120, disabled: dis });
+  const kind = h("select", { disabled: dis }, Object.entries(kinds).map(([k, v]) => h("option", { value: k, selected: ev && ev.kind === k ? "" : null }, v)));
+  const date = h("input", { type: "date", value: dayKey(s), disabled: dis });
+  const endDate = h("input", { type: "date", value: dayKey(e), disabled: dis });
+  const from = h("input", { type: "time", value: pad(s.getHours()) + ":" + pad(s.getMinutes()), disabled: dis });
+  const to = h("input", { type: "time", value: pad(e.getHours()) + ":" + pad(e.getMinutes()), disabled: dis });
+  const allDay = h("input", { type: "checkbox", checked: ev && ev.all_day, disabled: dis });
+  const timeRow = h("div", { class: "inline" }, field("Von", from), field("Bis", to));
+  const syncAll = () => { timeRow.style.display = allDay.checked ? "none" : ""; };
+  allDay.addEventListener("change", syncAll); syncAll();
+  date.addEventListener("change", () => { if (endDate.value < date.value) endDate.value = date.value; });
+  const loc = h("input", { type: "text", value: ev ? ev.location || "" : "", placeholder: "Büro, Telefon oder Adresse", maxlength: 200, disabled: dis });
+  const pick = peoplePicker(people, new Set(ev ? ev.people.map((p) => p.id) : [ME.user.id]), dis);
+  const vis = h("select", { disabled: dis }, h("option", { value: "team" }, "Für das ganze Team sichtbar"), h("option", { value: "privat", selected: ev && ev.visibility === "privat" ? "" : null }, "Privat: nur Teilnehmer"));
+  const note = h("textarea", { rows: 3, maxlength: 4000, disabled: dis, placeholder: "Notizen, Agenda, Telefonnummer …" }, ev ? ev.note || "" : "");
+  const err = h("div", { class: "err", role: "alert" });
+  const save = editable ? h("button", { class: "btn primary", onclick: async () => {
+    err.textContent = "";
+    const d0 = parseDay(date.value), d1 = parseDay(endDate.value || date.value);
+    let start, end;
+    if (allDay.checked) { start = sec(d0); end = sec(addDays(d1, 1)); }
+    else {
+      const [fh, fm] = (from.value || "09:00").split(":").map(Number), [th, tm] = (to.value || "10:00").split(":").map(Number);
+      start = sec(new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), fh, fm));
+      end = sec(new Date(d1.getFullYear(), d1.getMonth(), d1.getDate(), th, tm));
+    }
+    const body = { title: title.value, kind: kind.value, start, end, all_day: allDay.checked, location: loc.value, note: note.value, visibility: vis.value, people: pick.values() };
+    try { await api(isNew ? "POST" : "PUT", "/api/calendar" + (isNew ? "" : "/" + ev.id), body); dlg.close(); toast("Termin gespeichert"); onDone(); }
+    catch (ex) { err.textContent = ex.message; }
+  } }, isNew ? "Termin anlegen" : "Speichern") : null;
+  const del = ev && ev.can_edit ? h("button", { class: "btn danger", onclick: async () => {
+    if (!confirm("Termin „" + ev.title + "“ löschen?")) return;
+    try { await api("DELETE", "/api/calendar/" + ev.id); dlg.close(); toast("Termin gelöscht"); onDone(); } catch (ex) { err.textContent = ex.message; }
+  } }, "Löschen") : null;
+  const dlg = openDialog(isNew ? "Neuer Termin" : editable ? "Termin bearbeiten" : "Termin", [
+    ev && !editable ? h("p", { class: "small muted" }, "Angelegt von ", ev.creator || "?", ". Ändern kann nur diese Person oder ein Admin.") : null,
+    field("Titel", title), h("div", { class: "inline" }, field("Art", kind), field("Ort", loc)),
+    h("div", { class: "inline" }, field("Datum", date), field("Bis Datum", endDate)),
+    h("label", { class: "check" }, allDay, h("span", {}, "Ganztägig")), timeRow,
+    field("Für wen", pick, "Du kannst Termine auch für Kollegen eintragen, zum Beispiel ein Kundengespräch."),
+    field("Sichtbarkeit", vis), field("Notiz", note), err], [save, del]);
+  if (editable) title.focus();
+}
+
+async function pageCalendar() {
+  const qs = new URLSearchParams(location.hash.split("?")[1] || "");
+  const view = qs.get("view") === "monat" ? "monat" : "woche";
+  const base = parseDay(qs.get("d"));
+  const person = qs.get("p") || "";
+  const go = (p) => { const n = new URLSearchParams({ view, d: dayKey(base), p: person }); for (const [k, v] of Object.entries(p)) n.set(k, v); if (!n.get("p")) n.delete("p"); location.hash = "#/kalender?" + n.toString(); };
+  const from = view === "woche" ? startOfWeek(base) : startOfWeek(new Date(base.getFullYear(), base.getMonth(), 1));
+  const days = view === "woche" ? 7 : 42;
+  const to = addDays(from, days);
+  const d = await api("GET", "/api/calendar?start=" + sec(from) + "&end=" + sec(to) + (person ? "&person=" + person : ""));
+  const today = dayKey(new Date());
+  const reload = () => render(true);
+  const onDay = (day) => d.events.filter((e) => e.start < sec(addDays(day, 1)) && e.end > sec(day));
+  const chip = (e, short) => h("button", { type: "button", class: "ev k-" + e.kind + (e.mine ? " mine" : ""), title: e.title + " · " + evTime(e) + (e.people.length ? " · " + e.people.map((p) => p.name).join(", ") : ""),
+    onclick: (x) => { x.stopPropagation(); eventDialog(e, null, d.people, d.kinds, reload); } },
+    short ? null : h("span", { class: "ev-t" }, evTime(e)), h("span", { class: "ev-n" }, e.title),
+    short ? null : h("span", { class: "ev-p" }, e.people.map((p) => p.name.split(" ")[0]).join(", "), e.location ? " · " + e.location : ""));
+  const newOn = (day) => can("staff") ? eventDialog(null, day, d.people, d.kinds, reload) : null;
+
+  let grid;
+  if (view === "woche") {
+    grid = h("div", { class: "week" }, [...Array(7)].map((_, i) => {
+      const day = addDays(from, i), evs = onDay(day);
+      return h("div", { class: "wday" + (dayKey(day) === today ? " today" : "") + (i > 4 ? " weekend" : "") },
+        h("div", { class: "wday-h" }, h("span", {}, WD[i]), h("b", {}, day.getDate() + "."), can("staff") ? h("button", { class: "btn sm ghost", "aria-label": "Termin am " + fmtDate(sec(day)) + " anlegen", onclick: () => newOn(day) }, icon("plus")) : null),
+        h("div", { class: "wday-b" }, evs.length ? evs.map((e) => chip(e)) : h("div", { class: "small faint", style: { padding: "6px 2px" } }, "frei")));
+    }));
+  } else {
+    grid = h("div", { class: "month" }, WD.map((w) => h("div", { class: "mhead" }, w)), [...Array(42)].map((_, i) => {
+      const day = addDays(from, i), evs = onDay(day), other = day.getMonth() !== base.getMonth();
+      return h("div", { class: "mday" + (other ? " other" : "") + (dayKey(day) === today ? " today" : ""), onclick: () => newOn(day) },
+        h("div", { class: "mnum" }, day.getDate()), evs.slice(0, 3).map((e) => chip(e, true)),
+        evs.length > 3 ? h("button", { type: "button", class: "more", onclick: (x) => { x.stopPropagation(); go({ view: "woche", d: dayKey(day) }); } }, "+", evs.length - 3, " weitere") : null);
+    }));
+  }
+  const step = view === "woche" ? 7 : 0;
+  const prev = () => go({ d: dayKey(step ? addDays(base, -7) : new Date(base.getFullYear(), base.getMonth() - 1, 1)) });
+  const next = () => go({ d: dayKey(step ? addDays(base, 7) : new Date(base.getFullYear(), base.getMonth() + 1, 1)) });
+  const last = addDays(to, -1);
+  const label = view === "woche" ? fmtDate(sec(from)).slice(0, 6) + " – " + fmtDate(sec(last)) : MONTHS[base.getMonth()] + " " + base.getFullYear();
+  const who = h("select", { "aria-label": "Kalender von", onchange: (e) => go({ p: e.target.value }) },
+    h("option", { value: "" }, "Alle sichtbaren Termine"), h("option", { value: ME.user.id, selected: person === String(ME.user.id) ? "" : null }, "Nur meine"),
+    d.people.filter((p) => p.id !== ME.user.id).map((p) => h("option", { value: p.id, selected: person === String(p.id) ? "" : null }, p.name)));
+  const legend = h("div", { class: "legend" }, Object.entries(d.kinds).map(([k, v]) => h("span", {}, h("span", { class: "ev-dot k-" + k }), v)));
+  return h("div", {},
+    pageHead("Kalender", "Termine für dich und für Kollegen. Privat markierte Termine sehen nur die Teilnehmer.",
+      can("staff") ? h("button", { class: "btn primary", onclick: () => newOn(startOfDay(new Date()) < from || startOfDay(new Date()) >= to ? from : startOfDay(new Date())) }, icon("plus"), "Neuer Termin") : null),
+    h("div", { class: "cal-bar" },
+      h("div", { class: "row" }, h("button", { class: "btn sm", "aria-label": "Zurück", onclick: prev }, icon("chevl")), h("button", { class: "btn sm", onclick: () => go({ d: dayKey(new Date()) }) }, "Heute"),
+        h("button", { class: "btn sm", "aria-label": "Weiter", onclick: next }, icon("chevr")), h("b", { class: "cal-label" }, label)),
+      h("div", { class: "row" }, who, h("div", { class: "seg", role: "group", "aria-label": "Ansicht" },
+        h("button", { class: view === "woche" ? "on" : null, "aria-pressed": view === "woche" ? "true" : "false", onclick: () => go({ view: "woche" }) }, "Woche"),
+        h("button", { class: view === "monat" ? "on" : null, "aria-pressed": view === "monat" ? "true" : "false", onclick: () => go({ view: "monat" }) }, "Monat")))),
+    grid, legend);
 }
 
 async function toggleKill(on) {
@@ -917,6 +1152,8 @@ const ROUTES = [
   [/^#\/mail\/vorlagen\/neu$/, () => pageTemplateForm(null), "#/mail/vorlagen", "mail"],
   [/^#\/mail\/vorlagen\/(\d+)$/, (m) => pageTemplateForm(Number(m[1])), "#/mail/vorlagen", "mail"],
   [/^#\/mail\/kontakte$/, pageContacts, "#/mail/kontakte", "mail"],
+  [/^#\/datenbank$/, pageDatabase, "#/datenbank", "db"],
+  [/^#\/kalender$/, pageCalendar, "#/kalender", "cal"],
   [/^#\/team$/, pageTeam, "#/team", "admin"],
   [/^#\/protokoll$/, pageAudit, "#/protokoll", "admin"],
   [/^#\/einstellungen$/, pageSettings, "#/einstellungen", "admin"],

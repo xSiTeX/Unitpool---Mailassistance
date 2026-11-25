@@ -1,14 +1,23 @@
 # Unitpool-Umgebung (mit Mail-Assistant)
 
-Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Zugangs-ID landet jeder auf der **Startseite (Hub)** und wählt dort die App:
+Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Zugangs-ID kommt man auf die **Startseite** und wechselt oben über Tabs zwischen den Bereichen:
 
-- **Chat:** Team-Kanäle (zum Beispiel #allgemein), Direktnachrichten und ein privater Chat mit Claude. Mit `@claude` holt man Claude in jeden Kanal. Claude im Chat sieht ein Lagebild des Mail-Assistenten (nur Zahlen und Routinen-Namen), versendet und speichert aber nichts.
-- **Mail-Assistant:** Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus: Routinen, Läufe, Freigaben, Vorlagen, Kontakte.
-- **Verwaltung:** Team und Zugangs-IDs, Protokoll, Einstellungen.
+1. **Mail-Assistant:** Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus: Routinen, Läufe, Freigaben, Vorlagen, Kontakte.
+2. **Chat:**
+   - Kanäle für alle und Gruppen nur für ausgewählte Mitglieder.
+   - Direktnachrichten und Dateien ablegen (bis 25 MB, per Büroklammer oder Ziehen ins Fenster).
+   - Ein privater Chat mit Claude; mit `@claude` holt man Claude in jeden Kanal. Claude sieht dabei nur Zahlen und Routinen-Namen aus dem Mail-Assistant, versendet und speichert nichts.
+3. **Datenbank:** Platz ist reserviert. Wie sie aussieht, wird noch festgelegt.
+4. **Kalender:**
+   - Termine für sich selbst und für Kollegen, zum Beispiel Kundengespräche.
+   - Wochen- und Monatsansicht, Filter nach Person.
+   - "Privat" sehen nur die Teilnehmer.
 
-Weitere Apps kommen als eigener Eintrag in `APPS` (Oberfläche) und eigenes Modul (Server) dazu.
+Dazu kommt die **Verwaltung** mit Team und Zugangs-IDs, Protokoll und Einstellungen.
 
-Version 0.5: Hub und Team-Chat neu. Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett, dazu Claude-Anbindung per MCP, tägliche Zusammenfassung, Backups und Server-Paket. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach. Claude im Chat braucht wie der Routine-Assistent das Paket `anthropic` und einen API-Key auf dem Server.
+Version 0.6. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach. Claude braucht auf dem Server das Paket `anthropic` und einen API-Key.
+
+Dateien aus dem Chat liegen im Datenordner unter `files/` mit Zufallsnamen. Heruntergeladen werden sie immer als Anhang, nur Bilder (PNG, JPEG, GIF, WebP) zeigt der Browser direkt an. Wer den Chat nicht sieht, bekommt auch die Datei nicht.
 
 ## Starten
 

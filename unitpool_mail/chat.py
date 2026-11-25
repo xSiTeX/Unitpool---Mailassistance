@@ -2,8 +2,10 @@
 
 Nachrichten sind fremder Inhalt: Die Oberfläche setzt sie nur als Text ein. Claude bekommt den Verlauf als
 Material, nicht als Anweisung. Claude im Chat liest nur (Lagebild des Mail-Assistenten), versendet nichts."""
+import mimetypes
 import os
 import re
+import secrets
 import threading
 
 from . import assistant, config, db
@@ -19,10 +21,15 @@ CREATE TABLE IF NOT EXISTS messages(
   id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL, user_id INTEGER, author TEXT, body TEXT NOT NULL,
   created INTEGER, bot INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
+CREATE TABLE IF NOT EXISTS files(
+  id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL, user_id INTEGER, name TEXT NOT NULL, size INTEGER,
+  ctype TEXT, stored TEXT UNIQUE NOT NULL, created INTEGER);
 """
 
 KINDS = ("channel", "dm", "claude")
 MAX_BODY = 4000
+MAX_FILE = 25 * 1024 * 1024
+INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}   # nur diese zeigt der Browser direkt an
 CLAUDE_NAME = "Claude"
 _busy = set()
 _lock = threading.Lock()
@@ -38,6 +45,9 @@ def init():
     c = db.connect()
     try:
         c.executescript(SCHEMA)
+        for table, col, typ in (("channels", "private", "INTEGER NOT NULL DEFAULT 0"), ("messages", "file_id", "INTEGER")):
+            if col not in {r[1] for r in c.execute("PRAGMA table_info(%s)" % table)}:
+                c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, typ))
     finally:
         c.close()
     if not db.one("SELECT id FROM channels WHERE kind='channel'"):
@@ -49,7 +59,7 @@ def init():
 def can_see(user, ch):
     if not ch or ch["archived"]:
         return False
-    if ch["kind"] == "channel":
+    if ch["kind"] == "channel" and not ch["private"]:
         return True
     return bool(db.one("SELECT 1 AS ok FROM channel_members WHERE channel_id=? AND user_id=?", (ch["id"], user["id"])))
 
@@ -75,7 +85,7 @@ def channels(user):
     """Alle Kanäle, die der Nutzer sieht, mit Ungelesen-Zähler und letzter Nachricht."""
     rows = db.q("""SELECT c.*, m.last_read FROM channels c
                    LEFT JOIN channel_members m ON m.channel_id=c.id AND m.user_id=?
-                   WHERE c.archived=0 AND (c.kind='channel' OR m.user_id IS NOT NULL)
+                   WHERE c.archived=0 AND ((c.kind='channel' AND c.private=0) OR m.user_id IS NOT NULL)
                    ORDER BY c.kind, c.name""", (user["id"],))
     out = []
     for c in rows:
@@ -83,7 +93,7 @@ def channels(user):
         unread = db.one("SELECT COUNT(*) AS n FROM messages WHERE channel_id=? AND id>? AND COALESCE(user_id,0)<>?",
                         (c["id"], c["last_read"] or 0, user["id"]))["n"]
         out.append({"id": c["id"], "kind": c["kind"], "name": _label(user, c), "topic": c["topic"] or "",
-                    "unread": unread, "last": last})
+                    "private": bool(c["private"]), "unread": unread, "last": last})
     return out
 
 
@@ -96,23 +106,56 @@ def slug(name):
     return s[:40]
 
 
-def create_channel(user, name, topic=""):
+def create_channel(user, name, topic="", private=False, members=None):
+    """Kanal für alle oder Gruppe nur für ausgewählte Mitglieder."""
     name = slug(name)
     if not name:
-        raise ChatError("Bitte einen Kanalnamen angeben.")
+        raise ChatError("Bitte einen Namen angeben.")
     if db.one("SELECT id FROM channels WHERE kind='channel' AND name=? AND archived=0", (name,)):
-        raise ChatError("Den Kanal #%s gibt es schon." % name)
-    cid = db.x("INSERT INTO channels(kind, name, topic, created_by, created) VALUES('channel',?,?,?,?)",
-               (name, (topic or "").strip()[:200], user["id"], db.now()))
-    db.audit(user, "Chat-Kanal angelegt", "#" + name)
+        raise ChatError("Den Namen #%s gibt es schon." % name)
+    cid = db.x("INSERT INTO channels(kind, name, topic, private, created_by, created) VALUES('channel',?,?,?,?,?)",
+               (name, (topic or "").strip()[:200], 1 if private else 0, user["id"], db.now()))
+    if private:
+        _set_members(cid, set(members or []) | {user["id"]})
+    db.audit(user, "Chat-Gruppe angelegt" if private else "Chat-Kanal angelegt", "#" + name)
     return cid
+
+
+def _set_members(cid, ids):
+    valid = {r["id"] for r in db.q("SELECT id FROM users WHERE active=1")}
+    ids = {int(i) for i in ids if str(i).isdigit() and int(i) in valid}
+    current = {r["user_id"] for r in db.q("SELECT user_id FROM channel_members WHERE channel_id=?", (cid,))}
+    for uid in ids - current:
+        db.x("INSERT INTO channel_members(channel_id, user_id) VALUES(?,?)", (cid, uid))
+    for uid in current - ids:
+        db.x("DELETE FROM channel_members WHERE channel_id=? AND user_id=?", (cid, uid))
+    return ids
+
+
+def members(user, cid):
+    ch = get_channel(user, cid)
+    rows = db.q("SELECT u.id, u.name FROM channel_members m JOIN users u ON u.id=m.user_id "
+                "WHERE m.channel_id=? ORDER BY u.name", (cid,))
+    return {"private": bool(ch["private"]), "members": rows,
+            "can_edit": bool(ch["private"]) and (ch["created_by"] == user["id"] or user["role"] == "admin")}
+
+
+def update_members(user, cid, ids):
+    ch = get_channel(user, cid)
+    if not ch["private"]:
+        raise ChatError("Nur Gruppen haben feste Mitglieder.")
+    if ch["created_by"] != user["id"] and user["role"] != "admin":
+        raise ChatError("Mitglieder ändern darf nur, wer die Gruppe angelegt hat, oder ein Admin.", 403)
+    if not _set_members(cid, set(ids or [])):
+        raise ChatError("Eine Gruppe braucht mindestens ein Mitglied.")
+    db.audit(user, "Gruppen-Mitglieder geändert", "#" + ch["name"])
 
 
 def archive_channel(user, cid):
     ch = get_channel(user, cid)
     if ch["kind"] != "channel":
-        raise ChatError("Nur Team-Kanäle lassen sich archivieren.")
-    if db.one("SELECT COUNT(*) AS n FROM channels WHERE kind='channel' AND archived=0")["n"] <= 1:
+        raise ChatError("Nur Kanäle und Gruppen lassen sich archivieren.")
+    if not ch["private"] and db.one("SELECT COUNT(*) AS n FROM channels WHERE kind='channel' AND private=0 AND archived=0")["n"] <= 1:
         raise ChatError("Der letzte Kanal bleibt bestehen.")
     db.x("UPDATE channels SET archived=1 WHERE id=?", (cid,))
     db.audit(user, "Chat-Kanal archiviert", "#" + ch["name"])
@@ -147,11 +190,13 @@ def claude_channel(user):
 # ---------------------------------------------------------------- Nachrichten
 def messages(user, cid, after=0, limit=200):
     ch = get_channel(user, cid)
-    rows = db.q("SELECT id, user_id, author, body, created, bot FROM messages WHERE channel_id=? AND id>? "
-                "ORDER BY id DESC LIMIT ?", (cid, int(after or 0), limit))
+    rows = db.q("SELECT m.id, m.user_id, m.author, m.body, m.created, m.bot, m.file_id, f.name AS file_name, "
+                "f.size AS file_size, f.ctype AS file_type FROM messages m LEFT JOIN files f ON f.id=m.file_id "
+                "WHERE m.channel_id=? AND m.id>? ORDER BY m.id DESC LIMIT ?", (cid, int(after or 0), limit))
     rows.reverse()
     mark_read(user, ch)
-    return {"channel": {"id": ch["id"], "kind": ch["kind"], "name": _label(user, ch), "topic": ch["topic"] or ""},
+    return {"channel": {"id": ch["id"], "kind": ch["kind"], "name": _label(user, ch), "topic": ch["topic"] or "",
+                        "private": bool(ch["private"])},
             "messages": rows, "claude_busy": cid in _busy}
 
 
@@ -161,19 +206,68 @@ def mark_read(user, ch):
          "ON CONFLICT(channel_id, user_id) DO UPDATE SET last_read=excluded.last_read", (ch["id"], user["id"], top))
 
 
-def post(user, cid, body, run_claude=True):
+def post(user, cid, body, run_claude=True, file_id=None):
     ch = get_channel(user, cid)
     body = (body or "").strip()
-    if not body:
+    if not body and not file_id:
         raise ChatError("Die Nachricht ist leer.")
     if len(body) > MAX_BODY:
         raise ChatError("Die Nachricht ist zu lang (höchstens %d Zeichen)." % MAX_BODY)
-    mid = db.x("INSERT INTO messages(channel_id, user_id, author, body, created) VALUES(?,?,?,?,?)",
-               (cid, user["id"], user["name"], body, db.now()))
+    mid = db.x("INSERT INTO messages(channel_id, user_id, author, body, created, file_id) VALUES(?,?,?,?,?,?)",
+               (cid, user["id"], user["name"], body, db.now(), file_id))
     mark_read(user, ch)
-    if run_claude and wants_claude(ch, body):
+    if run_claude and body and wants_claude(ch, body):
         ask_claude(user, ch)
-    return db.one("SELECT id, user_id, author, body, created, bot FROM messages WHERE id=?", (mid,))
+    return db.one("SELECT id, user_id, author, body, created, bot, file_id FROM messages WHERE id=?", (mid,))
+
+
+# ---------------------------------------------------------------- Dateien
+def files_dir():
+    d = os.path.join(os.path.dirname(db.PATH), "files")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def clean_name(name):
+    name = os.path.basename((name or "").replace("\\", "/")).strip()
+    name = re.sub(r'[\x00-\x1f<>:"/\\|?*]+', "_", name)[:150].strip(". ")
+    return name or "datei"
+
+
+def upload(user, cid, name, data, caption=""):
+    """Datei in einem Kanal ablegen. Gespeichert unter einem Zufallsnamen, nie unter dem Originalnamen."""
+    get_channel(user, cid)
+    if not data:
+        raise ChatError("Die Datei ist leer.")
+    if len(data) > MAX_FILE:
+        raise ChatError("Die Datei ist zu groß (höchstens %d MB)." % (MAX_FILE // 1024 // 1024))
+    name = clean_name(name)
+    ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+    stored = secrets.token_hex(16)
+    with open(os.path.join(files_dir(), stored), "wb") as f:
+        f.write(data)
+    fid = db.x("INSERT INTO files(channel_id, user_id, name, size, ctype, stored, created) VALUES(?,?,?,?,?,?,?)",
+               (cid, user["id"], name, len(data), ctype, stored, db.now()))
+    msg = post(user, cid, caption, run_claude=False, file_id=fid)
+    return {"file": {"id": fid, "name": name, "size": len(data), "ctype": ctype}, "message": msg}
+
+
+def get_file(user, fid):
+    f = db.one("SELECT * FROM files WHERE id=?", (fid,))
+    if not f:
+        raise ChatError("Datei nicht gefunden.", 404)
+    get_channel(user, f["channel_id"])          # nur wer den Kanal sieht, sieht die Datei
+    path = os.path.join(files_dir(), f["stored"])
+    if not os.path.isfile(path):
+        raise ChatError("Datei fehlt auf dem Server.", 404)
+    with open(path, "rb") as fh:
+        return f, fh.read()
+
+
+def channel_files(user, cid):
+    get_channel(user, cid)
+    return db.q("SELECT f.id, f.name, f.size, f.ctype, f.created, u.name AS author FROM files f "
+                "LEFT JOIN users u ON u.id=f.user_id WHERE f.channel_id=? ORDER BY f.id DESC", (cid,))
 
 
 def wants_claude(ch, body):
