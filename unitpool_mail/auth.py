@@ -41,7 +41,84 @@ def check_password_rules(pw):
 
 
 def public(u):
-    return {k: u[k] for k in ("id", "name", "email", "role", "mailbox", "active", "created")} if u else None
+    if not u:
+        return None
+    p = {k: u[k] for k in ("id", "name", "email", "role", "mailbox", "active", "created")}
+    p["has_access_id"] = bool(u.get("access_hash"))
+    p["has_password"] = bool(u.get("pw"))
+    p["access_created"] = u.get("access_created")
+    p["last_login"] = u.get("last_login")
+    return p
+
+
+# ---------------------------------------------------------------- Unitpool-Zugangs-IDs
+# Die Zugangs-ID ist Benutzername und Passwort in einem: 16 Zeichen aus 32 (80 Bit Zufall),
+# gespeichert nur als Hash, jederzeit erneuerbar. Anzeige nur einmal beim Erzeugen.
+def new_access_id():
+    raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(16))
+    return "UP-" + "-".join(raw[i:i + 4] for i in range(0, 16, 4))
+
+
+def norm_access_id(value):
+    c = "".join(ch for ch in (value or "").upper() if ch.isalnum())
+    if c.startswith("UP") and len(c) == 18:
+        c = c[2:]
+    return "UP-" + "-".join(c[i:i + 4] for i in range(0, 16, 4)) if len(c) == 16 else ""
+
+
+def access_hash(access_id):
+    return sha("access:" + access_id)
+
+
+def issue_access_id(uid, by):
+    """Neue Zugangs-ID für ein Konto. Die alte wird sofort ungültig, offene Sitzungen enden."""
+    u = db.one("SELECT * FROM users WHERE id=?", (uid,))
+    if not u:
+        raise AuthError("Konto nicht gefunden.")
+    aid = new_access_id()
+    db.x("UPDATE users SET access_hash=?, access_created=? WHERE id=?", (access_hash(aid), db.now(), uid))
+    if not by or by.get("id") != uid:   # wer sich selbst eine neue ID gibt, bleibt angemeldet
+        db.x("DELETE FROM sessions WHERE user_id=?", (uid,))
+    db.audit(by, "Zugangs-ID ausgegeben", u["name"])
+    return aid
+
+
+def create_member(name, email, role, by, mailbox=None):
+    """Mitarbeiter anlegen: Konto ohne Passwort, Anmeldung nur mit der Zugangs-ID."""
+    name, email = (name or "").strip(), (email or "").strip().lower()
+    if not name or "@" not in email:
+        raise AuthError("Für jeden Mitarbeiter Name und E-Mail-Adresse angeben.")
+    if role not in ROLES:
+        raise AuthError("Unbekannte Rolle.")
+    if db.one("SELECT id FROM users WHERE email=?", (email,)):
+        raise AuthError("Für %s gibt es schon ein Konto." % email)
+    uid = db.x("INSERT INTO users(name, email, role, pw, mailbox, created) VALUES(?,?,?,?,?,?)",
+               (name, email, role, "", (mailbox or email).strip().lower(), db.now()))
+    db.audit(by, "Mitarbeiter angelegt", "%s (%s)" % (name, ROLE_LABEL[role]))
+    aid = issue_access_id(uid, by)
+    return public(db.one("SELECT * FROM users WHERE id=?", (uid,))), aid
+
+
+def _start(u):
+    token = secrets.token_urlsafe(32)
+    db.x("INSERT INTO sessions(token_hash, user_id, created, expires) VALUES(?,?,?,?)",
+         (sha(token), u["id"], db.now(), db.now() + config.SESSION_DAYS * 86400))
+    db.x("UPDATE users SET last_login=? WHERE id=?", (db.now(), u["id"]))
+    return token, public(db.one("SELECT * FROM users WHERE id=?", (u["id"],)))
+
+
+def login_access_id(value, ip=""):
+    key = "id|%s" % ip
+    if _throttled(key):
+        raise AuthError("Zu viele Fehlversuche. Bitte 15 Minuten warten.")
+    aid = norm_access_id(value)
+    u = db.one("SELECT * FROM users WHERE access_hash=?", (access_hash(aid),)) if aid else None
+    if not u or not u["active"]:
+        _fails.setdefault(key, []).append(time.time())
+        raise AuthError("Diese Zugangs-ID ist ungültig oder gesperrt.")
+    _fails.pop(key, None)
+    db.audit(u, "Angemeldet (Zugangs-ID)")
+    return _start(u)
 
 
 def needs_setup():
@@ -116,11 +193,8 @@ def login(email, pw, ip=""):
         _fails.setdefault(key, []).append(time.time())
         raise AuthError("E-Mail oder Passwort stimmt nicht.")
     _fails.pop(key, None)
-    token = secrets.token_urlsafe(32)
-    db.x("INSERT INTO sessions(token_hash, user_id, created, expires) VALUES(?,?,?,?)",
-         (sha(token), u["id"], db.now(), db.now() + config.SESSION_DAYS * 86400))
     db.audit(u, "Angemeldet")
-    return token, public(u)
+    return _start(u)
 
 
 def user_for(token):
@@ -168,7 +242,7 @@ def logout(token):
 
 def change_password(user, old, new):
     u = db.one("SELECT * FROM users WHERE id=?", (user["id"],))
-    if not check_pw(old or "", u["pw"]):
+    if u["pw"] and not check_pw(old or "", u["pw"]):
         raise AuthError("Das bisherige Passwort stimmt nicht.")
     check_password_rules(new)
     db.x("UPDATE users SET pw=? WHERE id=?", (hash_pw(new), u["id"]))

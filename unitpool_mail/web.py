@@ -103,6 +103,11 @@ def login(h, user, b, q):
     return h.start_session(*auth.login(body_str(b, "email"), body_str(b, "password"), h.client_address[0]))
 
 
+@route("POST", "/api/login/id")
+def login_id(h, user, b, q):
+    return h.start_session(*auth.login_access_id(body_str(b, "access_id"), h.client_address[0]))
+
+
 @route("POST", "/api/redeem")
 def redeem(h, user, b, q):
     u = auth.redeem(body_str(b, "code"), body_str(b, "name"), body_str(b, "email"), body_str(b, "password"))
@@ -400,10 +405,45 @@ def contact_delete(h, user, b, q, email):
 # ================================================================ Team (Admin)
 @route("GET", "/api/team", "admin")
 def team(h, user, b, q):
-    users = db.q("SELECT id, name, email, role, mailbox, active, created FROM users ORDER BY created")
+    users = db.q("SELECT id, name, email, role, mailbox, active, created, access_created, last_login, "
+                 "access_hash IS NOT NULL AS has_access_id, pw != '' AS has_password FROM users ORDER BY created")
     invites = db.q("SELECT i.id, i.label, i.role, i.created, i.expires, i.used_at, u.name AS used_by_name FROM invites i "
                    "LEFT JOIN users u ON u.id=i.used_by ORDER BY i.id DESC LIMIT 50")
     return {"users": users, "invites": invites, "roles": auth.ROLE_LABEL}
+
+
+@route("POST", "/api/members", "admin")
+def members_create(h, user, b, q):
+    """Mehrere Mitarbeiter auf einmal anlegen; jeder bekommt seine Unitpool-Zugangs-ID (nur jetzt sichtbar)."""
+    rows = b.get("members") or []
+    if not isinstance(rows, list) or not rows:
+        raise ApiError("Mindestens einen Mitarbeiter eintragen.")
+    rows = [r for r in rows if isinstance(r, dict) and ((r.get("name") or "").strip() or (r.get("email") or "").strip())]
+    emails = [(r.get("email") or "").strip().lower() for r in rows]
+    if len(set(emails)) != len(emails):
+        raise ApiError("Eine E-Mail-Adresse steht doppelt in der Liste.")
+    for r in rows:   # erst alles prüfen, dann anlegen: keine halben Listen
+        if not (r.get("name") or "").strip() or "@" not in (r.get("email") or ""):
+            raise ApiError("Für jeden Mitarbeiter Name und E-Mail-Adresse angeben.")
+        if db.one("SELECT id FROM users WHERE email=?", ((r.get("email") or "").strip().lower(),)):
+            raise ApiError("Für %s gibt es schon ein Konto." % r["email"].strip())
+        if (r.get("role") or "staff") not in auth.ROLES:
+            raise ApiError("Unbekannte Rolle.")
+    out = []
+    for r in rows[:50]:
+        u, aid = auth.create_member(r["name"], r["email"], r.get("role") or "staff", user)
+        if providers.get().name == "demo":
+            providers.seed_demo(u["mailbox"])
+        out.append({"id": u["id"], "name": u["name"], "email": u["email"], "role": u["role"], "access_id": aid})
+    return {"members": out}
+
+
+@route("POST", r"/api/users/(\d+)/access", "admin")
+def user_new_access(h, user, b, q, uid):
+    u = db.one("SELECT id, name, email, role FROM users WHERE id=?", (uid,))
+    if not u:
+        raise ApiError("Konto nicht gefunden.", 404)
+    return dict(u, access_id=auth.issue_access_id(uid, user))
 
 
 @route("POST", "/api/invites", "admin")

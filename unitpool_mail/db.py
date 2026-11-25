@@ -100,6 +100,11 @@ def init(path=None):
     c = connect()
     try:
         c.executescript(SCHEMA)
+        cols = {r[1] for r in c.execute("PRAGMA table_info(users)")}
+        for col, typ in (("access_hash", "TEXT"), ("access_created", "INTEGER"), ("last_login", "INTEGER")):
+            if col not in cols:   # Nachrüsten für bestehende Datenbanken
+                c.execute("ALTER TABLE users ADD COLUMN %s %s" % (col, typ))
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_access ON users(access_hash)")
         c.execute("PRAGMA journal_mode=WAL")
         for k, v in DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (k, v))

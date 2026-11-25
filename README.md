@@ -2,7 +2,7 @@
 
 Interne Software von Unitpool für Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus. Alles ist in einer übersichtlichen Weboberfläche: Routinen, Läufe, Freigaben, Vorlagen, Kontakte, Team und Protokoll.
 
-Version 0.3: Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett, dazu Claude-Anbindung per MCP, tägliche Zusammenfassung, Backups und Server-Paket. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach.
+Version 0.4: Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett, dazu Claude-Anbindung per MCP, tägliche Zusammenfassung, Backups und Server-Paket. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach.
 
 ## Starten
 
@@ -35,7 +35,14 @@ Rollen:
 - **Mitarbeiter:** legt eigene Routinen an und gibt deren Mails frei.
 - **Leser:** schaut nur zu.
 
-Neue Mitarbeiter bekommen einen Zugangscode aus dem Bereich **Team**. Jeder Code gilt einmal und 7 Tage.
+**Zugang mit der Unitpool-Zugangs-ID:** Der Admin legt im Bereich **Team** die Mitarbeiter an (Name, E-Mail, Rolle). Jeder bekommt eine persönliche ID wie `UP-XXXX-XXXX-XXXX-XXXX`. Diese ID ist Benutzername und Passwort zugleich.
+
+- Mitarbeiter melden sich im Anmeldefenster nur mit dieser ID an.
+- Die IDs lassen sich als Zugangskarten drucken.
+- Gespeichert wird nur ein Hash, also ein Fingerabdruck der ID, nicht die ID selbst.
+- Ist eine ID weg, erzeugt der Admin mit „Neue ID“ eine neue. Die alte gilt dann sofort nicht mehr.
+- Nach 10 Fehlversuchen ist die Anmeldung 15 Minuten gesperrt.
+- Das Admin-Konto aus der Einrichtung meldet sich zusätzlich mit E-Mail und Passwort an.
 
 ## Konfiguration (Umgebungsvariablen)
 

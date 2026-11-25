@@ -48,6 +48,33 @@ class AuthTests(Base):
         with self.assertRaises(auth.AuthError):
             auth.login("chef@unitpool.de", "falsch-falsch")
 
+    def test_access_id_login_and_renewal(self):
+        u, aid = auth.create_member("Lisa Lager", "lisa@unitpool.de", "staff", self.admin)
+        self.assertRegex(aid, r"^UP-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$")
+        self.assertNotIn(aid, str(db.q("SELECT * FROM users")))          # nur der Hash ist gespeichert
+        token, me = auth.login_access_id(aid.lower().replace("-", " "))   # Eingabe tolerant
+        self.assertEqual((me["id"], me["has_password"]), (u["id"], False))
+        new = auth.issue_access_id(u["id"], self.admin)
+        self.assertIsNone(auth.user_for(token))                           # alte Sitzung beendet
+        with self.assertRaises(auth.AuthError):
+            auth.login_access_id(aid)
+        auth.login_access_id(new)
+        with self.assertRaises(auth.AuthError):
+            auth.login("lisa@unitpool.de", "")                            # kein Passwort-Login ohne Passwort
+
+    def test_access_id_throttle_and_blocked(self):
+        u, aid = auth.create_member("Max", "max@unitpool.de", "viewer", self.admin)
+        db.x("UPDATE users SET active=0 WHERE id=?", (u["id"],))
+        with self.assertRaises(auth.AuthError):
+            auth.login_access_id(aid, "9.9.9.9")
+        for _ in range(10):
+            with self.assertRaises(auth.AuthError):
+                auth.login_access_id("UP-AAAA-AAAA-AAAA-AAAA", "1.2.3.4")
+        db.x("UPDATE users SET active=1 WHERE id=?", (u["id"],))
+        with self.assertRaises(auth.AuthError) as cm:
+            auth.login_access_id(aid, "1.2.3.4")
+        self.assertIn("Fehlversuche", str(cm.exception))
+
     def test_audit_is_append_only(self):
         db.audit(self.admin, "x")
         with self.assertRaises(Exception):
@@ -201,6 +228,20 @@ class WebTests(Base):
         self.assertTrue(all(x["status"] == "sent" for x in res["results"]))
         ov = self.call("GET", "/api/overview")[1]
         self.assertEqual(ov["stats"]["sent_today"], 4)
+
+    def test_members_and_id_login_over_http(self):
+        self.call("POST", "/api/login", {"email": "chef@unitpool.de", "password": PW})
+        rows = [{"name": "Mitarbeiter %d" % i, "email": "m%d@unitpool.de" % i, "role": "staff"} for i in range(4)]
+        code, r = self.call("POST", "/api/members", {"members": rows + [{"name": "", "email": ""}]})
+        self.assertEqual(code, 200, r)
+        self.assertEqual(len({m["access_id"] for m in r["members"]}), 4)
+        code, r2 = self.call("POST", "/api/members", {"members": [{"name": "X", "email": "m0@unitpool.de"}]})
+        self.assertEqual(code, 400)
+        self.cookie = ""
+        code, me = self.call("POST", "/api/login/id", {"access_id": r["members"][2]["access_id"]})
+        self.assertEqual((code, me["user"]["name"]), (200, "Mitarbeiter 2"))
+        self.assertEqual(self.call("GET", "/api/overview")[0], 200)
+        self.assertEqual(self.call("POST", "/api/members", {"members": rows})[0], 403)
 
     def test_viewer_cannot_write(self):
         code = auth.create_invites(1, "viewer", "", self.admin)[0]["code"]

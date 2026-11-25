@@ -184,6 +184,24 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .auth h1 { font-size: 19px; margin-bottom: 6px; }
 .auth .switch { margin-top: 16px; font-size: 13px; color: var(--muted); text-align: center; }
 .auth .btn.primary { width: 100%; padding: 10px; }
+.access-input { font-size: 16px; letter-spacing: .06em; text-align: center; }
+.access-input::placeholder { letter-spacing: .06em; }
+
+/* ---------- Zugangskarten (Druck) */
+.id-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 12px 0; }
+.id-card { border: 1px dashed var(--line-strong); border-radius: var(--radius); padding: 14px 16px; background: var(--surface); }
+.id-card .who-n { font-weight: 650; }
+.id-card .id { font: 600 17px ui-monospace, "Cascadia Mono", Consolas, monospace; letter-spacing: .05em; margin: 8px 0; color: var(--accent); }
+.id-card .hint { font-size: 11.5px; color: var(--muted); }
+@media print {
+  body.printing > *:not(.print-sheet) { display: none !important; }
+  .print-sheet { display: block !important; color: #000; background: #fff; padding: 0; }
+  .print-sheet .id-cards { grid-template-columns: 1fr 1fr; }
+  .print-sheet .id-card { break-inside: avoid; border-color: #888; background: #fff; }
+  .print-sheet .id-card .id { color: #000; }
+  .print-sheet .no-print { display: none !important; }
+}
+.print-sheet { display: none; }
 
 @media (max-width: 960px) {
   .stats { grid-template-columns: 1fr 1fr; }
