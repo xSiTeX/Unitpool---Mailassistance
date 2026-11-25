@@ -1,5 +1,27 @@
-"""Einstellungen aus Umgebungsvariablen. Geheimnisse (Graph-Secret, API-Key) stehen nur hier, nie in der Datenbank."""
+"""Einstellungen aus Umgebungsvariablen. Geheimnisse (Graph-Secret, API-Key) stehen nur hier, nie in der Datenbank.
+Optional liest der Start eine Datei `.env` (KEY=wert pro Zeile) aus dem Startordner oder aus UNITPOOL_ENV_FILE.
+Schon gesetzte Umgebungsvariablen haben Vorrang. Die Datei gehört nie ins Repo (.gitignore)."""
 import os
+
+
+def load_env_file(path=None):
+    path = path or os.environ.get("UNITPOOL_ENV_FILE") or os.path.join(os.getcwd(), ".env")
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k, v = k.strip(), v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                v = v[1:-1]
+            os.environ.setdefault(k, v)
+    return path
+
+
+ENV_FILE = load_env_file()
 
 PKG_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(PKG_DIR, "static")

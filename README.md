@@ -2,7 +2,7 @@
 
 Interne Software von Unitpool für Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus. Alles ist in einer übersichtlichen Weboberfläche: Routinen, Läufe, Freigaben, Vorlagen, Kontakte, Team und Protokoll.
 
-Version 0.1: Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett. Die Anbindung an Microsoft 365 ist eingebaut, aber noch nicht mit einem echten Postfach getestet.
+Version 0.2: Erinnerungs-Routinen ("keine Antwort seit X Tagen") laufen komplett. Die Microsoft-365-Anbindung ist mit nachgebauten Graph-Antworten getestet, aber noch nicht mit einem echten Postfach.
 
 ## Starten
 
@@ -53,11 +53,11 @@ Geheimnisse stehen nur in diesen Variablen, nie in der Datenbank und nie im Repo
 
 ## Microsoft 365 anbinden
 
-1. Im Entra Admin Center unter **App-Registrierungen** eine neue App anlegen, zum Beispiel "Unitpool-Mailassistant".
-2. Unter **API-Berechtigungen** "Microsoft Graph" wählen, dann **Anwendungsberechtigungen**: `Mail.ReadWrite` und `Mail.Send`. Danach die **Administratorzustimmung** erteilen.
-3. Unter **Zertifikate & Geheimnisse** einen geheimen Clientschlüssel anlegen. Mandanten-ID, Anwendungs-ID und den Schlüssel als Umgebungsvariablen setzen und `UNITPOOL_PROVIDER=graph` setzen.
-4. **Wichtig:** Ohne Einschränkung dürfte die App alle Postfächer der Firma lesen. Deshalb mit einer [Application Access Policy](https://learn.microsoft.com/graph/auth-limit-mailbox-access) (Exchange Online) auf die Postfächer der Mitarbeiter begrenzen.
-5. In der Software unter **Team** jedem Konto sein Postfach zuordnen. Unter **Einstellungen** die interne Domain eintragen, zum Beispiel `unitpool.de`.
+Die Schritt-für-Schritt-Anleitung steht in **[ANLEITUNG-M365.md](ANLEITUNG-M365.md)**. Kurz zusammengefasst:
+
+1. App in Entra registrieren. **Keine** Mail-Rechte in Entra vergeben, denn die gälten für alle Postfächer.
+2. Die Mail-Rechte stattdessen über Exchange „RBAC für Applications“ vergeben, nur für eine Gruppe mit den Postfächern der Mitarbeiter.
+3. Zugangsdaten in die Datei `.env` eintragen und mit `python -m unitpool_mail pruefen adresse@unitpool.de` prüfen. Der Befehl liest nur.
 
 Erinnerungen gehen als **Antwort im selben Verlauf** raus. Der Kunde sieht also den Zusammenhang, und die Mail landet in "Gesendete Elemente".
 
@@ -69,7 +69,7 @@ python -m unittest discover -s tests
 
 ## Nächste Schritte
 
-- Test mit einem echten Microsoft-365-Postfach.
+- Test mit einem echten Microsoft-365-Postfach (Anleitung steht bereit, Code mit nachgebauten Graph-Antworten getestet).
 - MCP-Schnittstelle, damit Claude Code und Claude Desktop die Software direkt bedienen können.
 - Weitere Routine-Arten, zum Beispiel Termin-Erinnerungen oder Nachfassen nach Angeboten mit Frist.
 - Docker-Paket und Anleitung für den Server.

@@ -104,6 +104,20 @@ def seed_demo(mailbox):
 
 # ---------------------------------------------------------------- Microsoft Graph
 GRAPH = "https://graph.microsoft.com/v1.0"
+BODY_OPEN = re.compile(r"<body[^>]*>", re.I)
+BODY_INNER = re.compile(r"<body[^>]*>(.*)</body>", re.I | re.S)
+
+
+def merge_reply(ours, quoted):
+    """Unseren Mailtext vor den von Outlook erzeugten Antwort-Entwurf (mit Zitat) setzen."""
+    m = BODY_INNER.search(ours or "")
+    inner = m.group(1) if m else (ours or "")
+    if not quoted.strip():
+        return ours
+    spacer = '<p style="margin:0">&nbsp;</p>'
+    if BODY_OPEN.search(quoted):
+        return BODY_OPEN.sub(lambda b: b.group(0) + inner + spacer, quoted, count=1)
+    return inner + spacer + quoted
 
 
 def iso(ts):
@@ -147,7 +161,14 @@ class GraphProvider:
                     time.sleep(min(int(e.headers.get("Retry-After") or 2 ** attempt), 30))
                     continue
                 detail = e.read().decode("utf-8", "replace")[:400]
-                raise ProviderError("Microsoft Graph %s: %s" % (e.code, detail))
+                hint = {
+                    400: "Anfrage abgelehnt.",
+                    401: "Anmeldung abgelehnt: Mandanten-ID, Client-ID oder geheimer Schlüssel prüfen (Schlüssel abgelaufen?).",
+                    403: "Kein Zugriff auf dieses Postfach: Exchange-Rollenzuweisung prüfen. "
+                         "Neue Zuweisungen wirken erst nach 30 Minuten bis 2 Stunden.",
+                    404: "Postfach oder Nachricht nicht gefunden: Adresse prüfen.",
+                }.get(e.code, "")
+                raise ProviderError("Microsoft Graph %s. %s Details: %s" % (e.code, hint, detail))
             except urllib.error.URLError as e:
                 if attempt < 3:
                     time.sleep(2 ** attempt)
@@ -195,11 +216,14 @@ class GraphProvider:
         return sorted((self._msg(m, mailbox) for m in msgs), key=lambda m: m["at"])
 
     def _reply_draft(self, mailbox, message_id, mail):
+        """Antwort im selben Verlauf: Outlook legt den Entwurf mit zitierter Originalmail an,
+        unser Text kommt davor. Empfänger setzen wir selbst (Antwort auf eigene Mail ginge sonst an uns)."""
         mb = urllib.parse.quote(mailbox)
-        d = self._call("POST", "/users/%s/messages/%s/createReply" % (mb, message_id), {})
-        self._call("PATCH", "/users/%s/messages/%s" % (mb, d["id"]), {
+        d = self._call("POST", "/users/%s/messages/%s/createReply" % (mb, urllib.parse.quote(message_id)), {})
+        quoted = ((d.get("body") or {}).get("content") or "")
+        self._call("PATCH", "/users/%s/messages/%s" % (mb, urllib.parse.quote(d["id"])), {
             "subject": mail["subject"],
-            "body": {"contentType": "HTML", "content": mail["html"]},
+            "body": {"contentType": "HTML", "content": merge_reply(mail["html"], quoted)},
             "toRecipients": [{"emailAddress": {"address": e, "name": n}} for n, e in mail["to"]]})
         return d["id"]
 
@@ -208,8 +232,16 @@ class GraphProvider:
 
     def send_reply(self, mailbox, message_id, mail, sender_name=""):
         did = self._reply_draft(mailbox, message_id, mail)
-        self._call("POST", "/users/%s/messages/%s/send" % (urllib.parse.quote(mailbox), did))
+        self._call("POST", "/users/%s/messages/%s/send" % (urllib.parse.quote(mailbox), urllib.parse.quote(did)))
         return did
+
+    def probe(self, mailbox):
+        """Nur lesend: Anmeldung und Zugriff auf 'Gesendete Elemente' eines Postfachs prüfen."""
+        self._get_token()
+        r = self._call("GET", "/users/%s/mailFolders('sentitems')/messages?$top=1&$select=subject,sentDateTime"
+                       % urllib.parse.quote(mailbox))
+        items = r.get("value", [])
+        return items[0] if items else None
 
     def send_new(self, mailbox, mail, sender_name=""):
         self._call("POST", "/users/%s/sendMail" % urllib.parse.quote(mailbox), {
