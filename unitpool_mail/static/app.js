@@ -243,9 +243,12 @@ function shell(content, active, app) {
   const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => can(a.role)).map((a) =>
     h("a", { href: a.href, class: "tab" + (a.id === app ? " on" : ""), "data-app": a.id, "aria-current": a.id === app ? "page" : null },
       icon(a.icon), h("span", { class: "lbl" }, a.label), h("span", { class: "lbl-s", "aria-hidden": "true" }, a.short), appCount(a.id))));
+  const notices = app === "mail" ? [
+    ME.test_mode ? h("span", { class: "notice", "data-tip": "Alle Mails gehen an die Testadresse, nicht an Kunden", tabindex: "0" }, h("span", { class: "dot" }), "Testmodus") : null,
+    ME.provider === "demo" ? h("span", { class: "notice tip-left", "data-tip": "Postfach und Versand sind simuliert", tabindex: "0" }, "Demo-Daten") : null] : [];
   const sub = SUBNAV[app] ? h("nav", { class: "subbar", "aria-label": "Unterbereiche" }, SUBNAV[app].filter((n) => can(n[2])).map(([href, label]) =>
     h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, label,
-      href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null))) : null;
+      href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null)), notices.filter(Boolean).length ? h("div", { class: "notices" }, notices) : null) : null;
   const kill = ME.kill_switch
     ? (can("admin") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
     : (can("staff") ? h("button", { class: "btn sm danger tip-down tip-left", onclick: () => toggleKill(true), "aria-label": "Not-Aus: alle Routinen und jeden Mail-Versand anhalten", "data-tip": "Alle Routinen und Mails sofort anhalten" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
@@ -258,8 +261,6 @@ function shell(content, active, app) {
       iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "only-narrow tip-left tip-down")));
   const banners = [];
   if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, keine Mail wird verschickt."));
-  if (app === "mail" && ME.test_mode) banners.push(h("div", { class: "banner warn" }, "Testmodus: Alle Mails gehen an die Testadresse aus den Einstellungen, nicht an Kunden."));
-  if (app === "mail" && ME.provider === "demo") banners.push(h("div", { class: "banner info" }, "Demo-Daten: Postfach und Versand sind simuliert. Microsoft 365 wird in der Server-Konfiguration angebunden."));
   return h("div", { class: "env" + (app === "chat" ? " is-chat" : "") }, top, sub, banners, h("main", { class: "main" }, h("div", { class: "page" + (app === "cal" ? " wide" : "") }, content)));
 }
 
@@ -280,49 +281,55 @@ function evTime(e) { return e.all_day ? "ganztägig" : fmtTime(e.start) + "–" 
 async function pageHub() {
   const d = await api("GET", "/api/hub");
   ME.unread = d.unread; ME.pending = d.mail.pending;
-  const hour = new Date().getHours();
+  const now = new Date();
+  const hour = now.getHours();
   const hello = (hour < 11 ? "Guten Morgen" : hour < 18 ? "Hallo" : "Guten Abend") + ", " + ME.user.name.split(" ")[0];
-  const next = d.events[0];
-  const facts = {
-    chat: d.unread ? d.unread + " ungelesen" : "alles gelesen",
-    mail: d.mail.pending ? d.mail.pending + " warten auf Freigabe" : d.mail.active + " Routinen aktiv",
-    db: "in Vorbereitung",
-    cal: next ? "Nächster: " + wdName(new Date(next.start * 1000)) + " " + (next.all_day ? fmtDate(next.start) : fmtTime(next.start) + " Uhr") : "keine Termine",
-    admin: d.team + " Personen im Team",
-  };
-  // höchstens fünf Kacheln (Übersichtsseite); die Verwaltung erreicht man über den Tab
-  const tiles = h("div", { class: "tiles" }, APPS.filter((a) => a.id !== "hub" && a.id !== "admin" && can(a.role)).map((a) =>
-    h("a", { href: a.href, "data-app": a.id, class: "tile" + ((a.id === "chat" && d.unread) || (a.id === "mail" && d.mail.pending) ? " hot" : "") + (a.id === "db" ? " soon" : "") },
-      h("div", { class: "tile-ic" }, icon(a.icon)), h("div", { class: "tile-t" }, a.label), h("div", { class: "tile-d" }, a.desc),
-      h("div", { class: "tile-f" }, facts[a.id]))),
-    h("a", { href: "#/chat/claude", class: "tile", "data-app": "claude" }, h("div", { class: "tile-ic" }, icon("spark")), h("div", { class: "tile-t" }, "Claude fragen"),
-      h("div", { class: "tile-d" }, "Dein privater Chat mit Claude"), h("div", { class: "tile-f" }, ME.assistant && ME.assistant.ok ? "bereit" : "noch nicht eingerichtet")));
+  const days = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+  const dateLine = days[now.getDay()] + ", " + now.getDate() + ". " + MONTHS[now.getMonth()] + " " + now.getFullYear();
+  const today = dayKey(now);
+  const todayCount = d.events.filter((e) => dayKey(new Date(e.start * 1000)) === today).length;
+  const stat = (v, l, href, alert) => h("a", { class: "stat" + (alert && v ? " alert" : ""), href }, h("div", { class: "v" }, v), h("div", { class: "l" }, l));
+
+  const events = d.events.length ? h("ul", { class: "list" }, d.events.map((e) => {
+    const s = new Date(e.start * 1000);
+    const isToday = dayKey(s) === today;
+    return h("li", {},
+      h("div", { class: "when" }, h("b", {}, isToday ? "Heute" : wdName(s) + " " + s.getDate() + "."), h("span", {}, e.all_day ? "ganztägig" : fmtTime(e.start))),
+      h("span", { class: "ev-dot k-" + e.kind, "aria-hidden": "true" }),
+      h("div", { class: "grow" }, h("a", { href: "#/kalender?d=" + dayKey(s), class: "title" }, e.title),
+        h("div", { class: "sub" }, [e.location, e.people.map((p) => p.name.split(" ")[0]).join(", ")].filter(Boolean).join(", "))));
+  }))
+    : h("div", { class: "empty" }, h("b", {}, "Keine Termine"), h("div", {}, "Neue Termine für dich erscheinen hier."));
+
   const latest = d.latest.length ? h("ul", { class: "list" }, d.latest.map((m) => h("li", {},
-    h("div", { class: "grow" }, h("a", { href: "#/chat/" + m.channel_id, class: "title" }, m.author || "?", m.bot ? " (KI)" : ""),
-      h("div", { class: "sub clip" }, m.body || "Datei")), h("span", { class: "small muted" }, fmtRel(m.created)))))
-    : emptyState("Noch ruhig im Chat", "Schreib die erste Nachricht in #allgemein.", h("a", { class: "btn", href: "#/chat" }, "Zum Chat"));
-  const events = d.events.length ? h("ul", { class: "list" }, d.events.map((e) => { const s = new Date(e.start * 1000); return h("li", {},
-    h("span", { class: "ev-dot k-" + e.kind }),
-    h("div", { class: "grow" }, h("a", { href: "#/kalender?d=" + dayKey(s), class: "title" }, e.title),
-      h("div", { class: "sub" }, wdName(s), " ", fmtDate(e.start), ", ", evTime(e), e.location ? " · " + e.location : ""))); }))
-    : emptyState("Keine Termine", "Trag deinen ersten Termin ein.", can("staff") ? h("a", { class: "btn", href: "#/kalender" }, "Zum Kalender") : null);
-  const stat = (v, l, href) => h("a", { class: "stat", href, style: { textDecoration: "none", color: "inherit" } }, h("div", { class: "v" }, v), h("div", { class: "l" }, l));
+    h("span", { class: "av" + (m.bot ? " ai" : ""), "aria-hidden": "true" }, m.bot ? icon("spark") : (m.author || "?").slice(0, 1).toUpperCase()),
+    h("div", { class: "grow" }, h("a", { href: "#/chat/" + m.channel_id, class: "title" }, m.author || "?"),
+      h("div", { class: "sub" }, m.body || "Datei abgelegt")),
+    h("span", { class: "small muted", style: { whiteSpace: "nowrap" } }, fmtRel(m.created)))))
+    : h("div", { class: "empty" }, h("b", {}, "Noch keine Nachrichten"), h("div", {}, "Schreib die erste Nachricht in #allgemein."));
+
   scheduleRefresh(20000);
   return h("div", {},
-    pageHead(hello, "Alles von " + (ME.company || "Unitpool") + " an einem Ort."),
-    tiles,
+    h("div", { class: "hub-head" },
+      h("div", {}, h("h1", {}, hello), h("p", {}, dateLine)),
+      h("div", { class: "row" }, h("a", { class: "btn", href: "#/chat/claude" }, icon("spark"), "Claude fragen"),
+        can("staff") ? h("a", { class: "btn primary", href: "#/kalender/termin/neu?d=" + today }, icon("plus"), "Termin anlegen") : null)),
+    h("div", { class: "stats" },
+      stat(d.mail.pending, "Warten auf Freigabe", "#/mail/freigaben"),
+      stat(d.unread, "Ungelesen im Chat", "#/chat"),
+      stat(todayCount, "Deine Termine heute", "#/kalender"),
+      stat(d.mail.active, "Aktive Mail-Routinen", "#/mail/routinen")),
     h("div", { class: "hub-grid" },
-      h("div", { class: "card flush" }, h("h2", {}, "Deine nächsten Termine"), events),
-      h("div", { class: "card flush" }, h("h2", {}, "Neu im Chat"), latest),
-      h("div", { class: "card" }, h("h2", {}, "Mail-Assistant"),
-        h("div", { class: "stats", style: { marginBottom: 0, gridTemplateColumns: "repeat(3, minmax(0, 1fr))" } }, stat(d.mail.active, "aktive Routinen", "#/mail/routinen"),
-          stat(d.mail.pending, "warten auf Freigabe", "#/mail/freigaben"), stat(d.mail.sent_week, "gesendet (7 Tage)", "#/mail/laeufe")))));
+      h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Deine nächsten Termine"), h("a", { href: "#/kalender" }, "Kalender öffnen")),
+        h("div", { class: "card flush" }, events)),
+      h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Neu im Chat"), h("a", { href: "#/chat" }, "Chat öffnen")),
+        h("div", { class: "card flush" }, latest))));
 }
 
 // ------------------------------------------------------------ Datenbank (Platzhalter)
 async function pageDatabase() {
   return h("div", {}, pageHead("Datenbank", "Der Platz für eure eigene Firmendatenbank ist reserviert."),
-    h("div", { class: "card" }, h("div", { class: "empty" }, h("div", { class: "tile-ic", style: { margin: "0 auto 12px" } }, icon("database")),
+    h("div", { class: "card" }, h("div", { class: "empty" },
       h("b", {}, "In Vorbereitung"),
       h("div", {}, "Wie die Datenbank aussieht, legt ihr noch fest. Zum Beispiel Kunden, Aufträge, Artikel oder Projekte, mit Suche, Filtern und Verknüpfung zu Chat, Kalender und Mail-Assistant."))));
 }
