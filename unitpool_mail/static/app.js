@@ -8,6 +8,23 @@ const root = document.getElementById("root");
 let ME = null;
 let refreshTimer = null;
 
+// Design: System (folgt Windows), Hell oder Dunkel. Nur eine Vorliebe dieses Browsers.
+const THEMES = { system: ["Design: wie Windows", "monitor"], light: ["Design: Hell", "sun"], dark: ["Design: Dunkel", "moon"] };
+function getTheme() { try { return localStorage.getItem("unitpool-theme") || "system"; } catch (e) { return "system"; } }
+function applyTheme(t) {
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+}
+applyTheme(getTheme());
+function themeButton() {
+  const order = ["system", "light", "dark"];
+  const cur = getTheme();
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  return iconBtn(THEMES[cur][1], THEMES[cur][0] + " (wechseln zu " + THEMES[next][0].replace("Design: ", "") + ")", () => {
+    try { localStorage.setItem("unitpool-theme", next); } catch (e) { /* ohne Speicher gilt es nur bis zum Neuladen */ }
+    applyTheme(next); render(true);
+  }, "tip-left tip-down");
+}
+
 // ------------------------------------------------------------ Grundlagen
 async function api(method, path, body) {
   const opt = { method, headers: { "X-Requested-With": "unitpool" }, credentials: "same-origin" };
@@ -66,6 +83,9 @@ const ICONS = {
   x: "M18 6 6 18M6 6l12 12",
   chevl: "M15 18l-6-6 6-6",
   chevr: "M9 18l6-6-6-6",
+  sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
+  monitor: "M3 4h18v12H3zM8 20h8M12 16v4",
   logout: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3",
 };
 function icon(name) {
@@ -255,7 +275,7 @@ function shell(content, active, app) {
   const top = h("header", { class: "topbar" },
     h("a", { href: "#/", class: "brand", "aria-label": "Zur Startseite" }, h("img", { src: "/static/logo.png", alt: "Unitpool", class: "logo", width: 124, height: 26 }), h("span", { class: "brand-env" }, "Umgebung")),
     tabs,
-    h("div", { class: "top-r" }, kill,
+    h("div", { class: "top-r" }, themeButton(), kill,
       h("div", { class: "me" }, h("b", { title: ROLE[ME.user.role] }, ME.user.name),
         h("a", { href: "#", onclick: (e) => { e.preventDefault(); logout(); } }, "Abmelden")),
       iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "only-narrow tip-left tip-down")));

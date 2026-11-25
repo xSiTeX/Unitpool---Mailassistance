@@ -13,16 +13,26 @@
   --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
   color-scheme: light;
 }
+/* Dunkel: weiches Grau statt Schwarz. Gilt bei Windows-Dunkelmodus, außer der Nutzer wählt "Hell". */
 @media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #09090b; --subtle: #0f0f11; --muted-bg: #18181b; --hover: #1c1c1f;
-    --line: #27272a; --line-strong: #3f3f46;
-    --text: #fafafa; --muted: #a1a1aa; --faint: #71717a;
-    --primary: #fafafa; --primary-text: #18181b;
-    --brand: #4fb0cf; --ring: rgba(79, 176, 207, .4);
+  :root:not([data-theme="light"]) {
+    --bg: #1c1c1f; --subtle: #222226; --muted-bg: #2a2a2f; --hover: #2a2a2f;
+    --line: #34343a; --line-strong: #46464d;
+    --text: #f4f4f5; --muted: #a8a8b0; --faint: #7c7c85;
+    --primary: #f4f4f5; --primary-text: #18181b;
+    --brand: #5ab8d6; --ring: rgba(90, 184, 214, .4);
     --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #60a5fa;
     color-scheme: dark;
   }
+}
+:root[data-theme="dark"] {
+  --bg: #1c1c1f; --subtle: #222226; --muted-bg: #2a2a2f; --hover: #2a2a2f;
+  --line: #34343a; --line-strong: #46464d;
+  --text: #f4f4f5; --muted: #a8a8b0; --faint: #7c7c85;
+  --primary: #f4f4f5; --primary-text: #18181b;
+  --brand: #5ab8d6; --ring: rgba(90, 184, 214, .4);
+  --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; --info: #60a5fa;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -51,7 +61,8 @@ p { margin: 0 0 8px; }
 .brand { display: flex; align-items: center; gap: 10px; flex: none; }
 .brand:hover { text-decoration: none; }
 .logo { display: block; height: 22px; width: auto; }
-@media (prefers-color-scheme: dark) { .logo { filter: brightness(0) invert(1); opacity: .92; } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .logo { filter: brightness(0) invert(1); opacity: .92; } }
+:root[data-theme="dark"] .logo { filter: brightness(0) invert(1); opacity: .92; }
 .brand-env { display: none; }
 .tabsbar { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; height: 100%; overflow-x: auto; scrollbar-width: none; }
 .tabsbar::-webkit-scrollbar { display: none; }
