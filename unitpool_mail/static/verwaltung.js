@@ -126,6 +126,7 @@ async function pageSettings() {
   h("label", { class: "check" }, testMode, h("span", {}, h("b", {}, "Testmodus"), h("br"), h("span", { class: "small muted" }, "Jede Mail geht an die Testadresse statt an den Kunden. Erst ausschalten, wenn die Routinen sitzen."))),
   field("Testadresse", inp("test_address", "email", { placeholder: "test@unitpool.de" })),
   h("div", { class: "inline" }, field("Tageslimit für alle Routinen", inp("global_daily_limit", "number", { min: 1 })), field("Interne Domains", inp("internal_domains", "text", { placeholder: "unitpool.de" }), "an diese wird nie erinnert")),
+  field("Kürzester Abstand einer Routine (Sekunden)", inp("min_interval_seconds", "number", { min: 1 }), "Schneller darf keine Routine laufen, egal wer sie baut. Standard 60."),
   h("h2", { style: { marginTop: "10px" } }, "Mail-Layout"),
   h("div", { class: "inline3" }, field("Firma", inp("company", "text")), field("Schrift", inp("font", "text")), field("Schriftgröße", inp("font_size", "text"))),
   field("Gruß (Standard)", inp("closing", "text")), field("Signatur unter dem Namen", sig, "z. B. Firma, Adresse, Telefon. Nach DIN 5008 mit „-- “ abgetrennt."),

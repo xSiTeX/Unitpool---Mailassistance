@@ -52,7 +52,7 @@ async function pageRoutines() {
   const list = d.routines.length ? h("div", { class: "card flush scroll-x" }, h("table", {},
     h("thead", {}, h("tr", {}, ["Routine", "Zeitplan", "Modus", "Status", "Letzter Lauf", "Von"].map((t) => h("th", {}, t)))),
     h("tbody", {}, d.routines.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/mail/routinen/" + r.id; } },
-      h("td", {}, h("b", {}, r.name), h("div", { class: "small muted" }, r.kind === "test_mail" ? "Testmail" : "Nach " + r.params.days + " Tagen ohne Antwort · Text " + (r.template || "?"))),
+      h("td", {}, h("b", {}, r.name), h("div", { class: "small muted" }, r.summary.length > 140 ? r.summary.slice(0, 140) + " …" : r.summary)),
       h("td", {}, r.schedule_label), h("td", {}, modeBadge(r.mode)), h("td", {}, routineBadge(r)),
       h("td", { class: "small" }, fmtDT(r.last_run)), h("td", { class: "small" }, r.owner || "–"))))))
     : h("div", { class: "card" }, emptyState("Noch keine Routine", "Beschreib oben in einem Satz, was passieren soll, oder lege sie von Hand an."));
@@ -63,7 +63,7 @@ async function pageRoutines() {
 }
 
 function claudeBox() {
-  const ta = h("textarea", { placeholder: "z. B. „Wer 3 Wochen nicht auf ein Angebot antwortet, bekommt montags um 9 Uhr eine kurze Erinnerung. Jede Mail will ich vorher sehen.“", "aria-label": "Routine beschreiben" });
+  const ta = h("textarea", { placeholder: "z. B. „Kandidaten, die beim Kunden vorgestellt sind, bekommen gleich einen Zwischenstand und nach 7 Tagen einen zweiten, solange der Kunde nicht geantwortet hat. Jede Mail will ich vorher sehen.“", "aria-label": "Routine beschreiben" });
   const out = h("div", {});
   const btn = h("button", { class: "btn primary", disabled: !ME.assistant.ok }, icon("spark"), "Routine erstellen");
   btn.onclick = async () => {
@@ -76,60 +76,133 @@ function claudeBox() {
     btn.disabled = false; btn.replaceChildren(icon("spark"), "Routine erstellen");
   };
   return h("div", { class: "card claude" }, h("h2", {}, icon("spark"), " Mit Claude erstellen"),
-    h("p", { class: "muted small" }, "Beschreib in normalen Worten, wer wann welche Erinnerung bekommen soll. Claude legt die Routine an. Sie läuft erst, wenn du sie freigibst. Das geht auch im ",
+    h("p", { class: "muted small" }, "Beschreib in normalen Worten, was passieren soll: wer wann welche Mail bekommt, in Stufen, im Abstand, einmalig oder als Bericht. Claude baut die Routine. Sie läuft erst, wenn du sie freigibst. Das geht auch im ",
       h("a", { href: "#/chat/claude" }, "Claude-Chat"), "."),
     ta, h("div", { class: "row", style: { marginTop: "10px" } }, btn, ME.assistant.ok ? null : h("span", { class: "small muted" }, "Claude ist hier noch nicht verbunden: ", ME.assistant.info)), out);
 }
 
+// Routine nach Bauplan: Wann · An wen · Stufen · Stopp · Was passiert. Dieselben Bausteine nutzt Claude (routine_bauen).
+const PHASES = [["identifiziert", "Identifiziert"], ["angesprochen", "Angesprochen"], ["interessiert", "Interessiert"], ["vorgestellt", "Beim Kunden vorgestellt"],
+  ["interview", "Interview"], ["angebot", "Angebot"], ["platziert", "Platziert"], ["abgesagt", "Abgesagt"]];
+const pad2 = (n) => String(n).padStart(2, "0");
+const tsToDate = (t) => { if (!t) return ""; const d = new Date(t * 1000); return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()); };
+const tsToLocal = (t) => { if (!t) return ""; const d = new Date(t * 1000); return tsToDate(t) + "T" + pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };
+
 async function pageRoutineForm(id) {
   const [rs, ts] = await Promise.all([api("GET", "/api/routines"), api("GET", "/api/templates")]);
-  const r = id ? (await api("GET", "/api/routines/" + id)).routine
-    : { name: "", kind: "no_reply", mode: "review", daily_limit: 20, params: Object.assign({}, rs.defaults.params), schedule: null, template_id: ts.templates[0] && ts.templates[0].id };
-  r.schedule = r.schedule || { days: [], time: "09:00" };
-  const P = r.params;
-  const name = h("input", { type: "text", value: r.name, placeholder: "z. B. Nachfassen Angebote", required: true });
-  const tplSel = h("select", {}, ts.templates.map((t) => h("option", { value: t.id, selected: t.id === r.template_id ? "" : null }, t.name)));
-  const days = h("input", { type: "number", min: 1, max: 365, value: P.days || 21, style: { width: "80px" } });
-  const maxAge = h("input", { type: "number", min: 2, max: 730, value: P.max_age_days || 60 });
-  const only = h("input", { type: "text", value: (P.only_domains || []).join(", "), placeholder: "leer = alle" });
-  const excl = h("input", { type: "text", value: (P.exclude_domains || []).join(", "), placeholder: "z. B. gmail.com" });
-  const exclMails = h("input", { type: "text", value: (P.exclude_emails || []).join(", "), placeholder: "einzelne Adressen" });
-  const subj = h("input", { type: "text", value: P.subject_contains || "", placeholder: "z. B. Angebot" });
-  const subjNot = h("input", { type: "text", value: P.subject_excludes || "", placeholder: "z. B. Newsletter" });
-  const limit = h("input", { type: "number", min: 1, max: 500, value: r.daily_limit });
-  const mailbox = h("input", { type: "email", value: r.mailbox || rs.defaults.mailbox || "", disabled: !can("admin") });
-  const time = h("input", { type: "time", value: r.schedule.time || "09:00", style: { width: "120px" } });
-  const dayOn = new Set(r.schedule.days || []);
-  const dayBtns = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((lbl, i) => {
-    const b = h("button", { type: "button", class: dayOn.has(i) ? "on" : null, "aria-pressed": dayOn.has(i) ? "true" : "false" }, lbl);
-    b.onclick = () => { dayOn.has(i) ? dayOn.delete(i) : dayOn.add(i); b.classList.toggle("on"); b.setAttribute("aria-pressed", dayOn.has(i)); };
-    return b;
-  });
-  let mode = r.mode;
-  const modes = [["review", "Ich gebe jede Mail frei", "Mails warten unter Freigaben."], ["draft", "Als Entwurf in Outlook", "Du schickst sie selbst ab."], ["auto", "Automatisch senden", "Ohne Freigabe. Nur Admin."]];
-  const modeWrap = h("div", { class: "radio-cards", role: "radiogroup", "aria-label": "Was mit den Mails passiert" });
-  const drawModes = () => modeWrap.replaceChildren(...modes.map(([v, t, s]) => {
-    const dis = v === "auto" && !can("admin");
-    return h("label", { class: (mode === v ? "on" : "") + (dis ? " disabled" : "") },
-      h("input", { type: "radio", name: "mode", value: v, checked: mode === v, disabled: dis, onchange: () => { mode = v; drawModes(); } }), h("b", {}, t), h("span", {}, s));
-  }));
-  drawModes();
+  let jobs = [];
+  if (perm("datenbank")) { try { jobs = (await api("GET", "/api/rc/jobs?status=alle")).jobs || []; } catch (e) { jobs = []; } }
+  const r = id ? (await api("GET", "/api/routines/" + id)).routine : null;
+  const firstTpl = ts.templates[0] && ts.templates[0].id;
+  const P = r && r.kind === "plan" ? JSON.parse(JSON.stringify(r.params)) : {
+    wann: { art: "zeitplan", tage: [0, 1, 2, 3, 4], uhrzeit: "09:00" },
+    wen: { art: "postfach", max_alter_tage: 60, nur_ohne_antwort: true },
+    stufen: [{ nach_tagen: 21, vorlage_id: firstTpl }], wiederholen: false, stopp: {}, aktion: "mail" };
+  P.stopp = P.stopp || {};
+  const name = h("input", { type: "text", value: r ? r.name : "", placeholder: "z. B. Zwischenstand Kandidaten", required: true });
+  let mode = r ? r.mode : "review";
+  const limit = h("input", { type: "number", min: 1, max: 500, value: r ? r.daily_limit : 20 });
   const err = h("div", { class: "err", role: "alert" });
   const previewBox = h("div", {});
-  const collect = () => ({
-    name: name.value, kind: r.kind || "no_reply", template_id: Number(tplSel.value), mode, daily_limit: Number(limit.value),
-    mailbox: mailbox.value, schedule: dayOn.size ? { days: [...dayOn].sort(), time: time.value } : null,
-    params: r.kind === "test_mail" ? r.params : { days: Number(days.value), max_age_days: Number(maxAge.value), only_domains: only.value,
-      exclude_domains: excl.value, exclude_emails: exclMails.value, subject_contains: subj.value, subject_excludes: subjNot.value },
-  });
+  const sel = (value, opts, onchange) => h("select", { onchange: (e) => onchange(e.target.value) }, opts.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value) ? "" : null }, t)));
+  const num = (value, onchange, attrs) => h("input", Object.assign({ type: "number", value: value ?? "", oninput: (e) => onchange(e.target.value === "" ? null : Number(e.target.value)) }, attrs || {}));
+  const txt = (value, onchange, attrs) => h("input", Object.assign({ type: "text", value: value || "", oninput: (e) => onchange(e.target.value) }, attrs || {}));
+  const label = (t) => h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "6px" } }, t);
+
+  // ---- Wann
+  const whenBox = h("div", {});
+  const drawWhen = () => {
+    const w = P.wann;
+    const parts = [h("div", { class: "f" }, sel(w.art, [["zeitplan", "Zu festen Zeiten"], ["intervall", "In festem Abstand"], ["einmalig", "Einmal"]],
+      (v) => { P.wann = v === "zeitplan" ? { art: v, tage: [0, 1, 2, 3, 4], uhrzeit: "09:00" } : v === "intervall" ? { art: v, alle: 1, einheit: "tage" } : { art: v, am: "" }; drawWhen(); }))];
+    if (w.art === "zeitplan") {
+      const on = new Set(w.tage || []);
+      parts.push(h("div", { class: "row" }, h("div", { class: "seg", role: "group", "aria-label": "Wochentage" }, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((lbl, i) => {
+        const b = h("button", { type: "button", class: on.has(i) ? "on" : null, "aria-pressed": on.has(i) ? "true" : "false" }, lbl);
+        b.onclick = () => { on.has(i) ? on.delete(i) : on.add(i); w.tage = [...on].sort(); b.classList.toggle("on"); b.setAttribute("aria-pressed", on.has(i)); };
+        return b;
+      })), h("input", { type: "time", value: w.uhrzeit || "09:00", style: { width: "120px" }, oninput: (e) => { w.uhrzeit = e.target.value; } })),
+      h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Keine Tage gewählt = täglich."));
+    } else if (w.art === "intervall") {
+      parts.push(h("div", { class: "row" }, h("span", {}, "alle"), num(w.alle, (v) => { w.alle = v; }, { min: 1, style: { width: "90px" } }),
+        sel(w.einheit, [["sekunden", "Sekunden"], ["minuten", "Minuten"], ["stunden", "Stunden"], ["tage", "Tage"]], (v) => { w.einheit = v; })));
+    } else {
+      parts.push(h("input", { type: "datetime-local", value: typeof w.am === "number" ? tsToLocal(w.am) : (w.am || "").replace(" ", "T"), oninput: (e) => { w.am = e.target.value.replace("T", " "); } }));
+    }
+    whenBox.replaceChildren(...parts);
+  };
+
+  // ---- An wen
+  const whoBox = h("div", {});
+  const drawWho = () => {
+    const v = P.wen;
+    const parts = [h("div", { class: "f" }, sel(v.art, [["postfach", "Empfänger meiner gesendeten Mails"], ["recruiting", "Kandidaten oder Kunden aus der Datenbank"], ["adressen", "Feste Adressen"]],
+      (a) => { P.wen = a === "postfach" ? { art: a, max_alter_tage: 60, nur_ohne_antwort: true } : a === "recruiting" ? { art: a, phase: "vorgestellt", empfaenger: "kandidat", seit_tagen: 0 } : { art: a, adressen: [] }; drawWho(); drawStages(); }))];
+    if (v.art === "adressen") {
+      parts.push(field("Adressen", h("textarea", { placeholder: "eine pro Zeile oder mit Komma", oninput: (e) => { v.adressen = e.target.value; } }, Array.isArray(v.adressen) ? v.adressen.join("\n") : (v.adressen || ""))));
+    } else if (v.art === "postfach") {
+      parts.push(h("label", { class: "check" }, h("input", { type: "checkbox", checked: v.nur_ohne_antwort !== false, onchange: (e) => { v.nur_ohne_antwort = e.target.checked; } }),
+        h("span", {}, "Nur wer nicht geantwortet hat (stoppt, sobald jemand antwortet)")),
+      h("div", { class: "inline" }, field("Mails der letzten (Tage)", num(v.max_alter_tage, (x) => { v.max_alter_tage = x; }, { min: 1, max: 730 })),
+        field("Nur wenn der Betreff enthält", txt(v.betreff_enthaelt, (x) => { v.betreff_enthaelt = x; }, { placeholder: "z. B. Angebot" }))),
+      h("details", {}, h("summary", { class: "small muted" }, "Weitere Filter"),
+        h("div", { class: "inline", style: { marginTop: "10px" } }, field("Nicht, wenn der Betreff enthält", txt(v.betreff_nicht, (x) => { v.betreff_nicht = x; })),
+          field("Nur diese Domains", txt((v.nur_domains || []).join(", "), (x) => { v.nur_domains = x; }, { placeholder: "leer = alle" }))),
+        h("div", { class: "inline" }, field("Diese Domains auslassen", txt((v.domains_aus || []).join(", "), (x) => { v.domains_aus = x; })),
+          field("Diese Adressen auslassen", txt((v.adressen_aus || []).join(", "), (x) => { v.adressen_aus = x; })))));
+    } else {
+      parts.push(h("div", { class: "inline" },
+        field("Wer bekommt die Mail", sel(v.empfaenger, [["kandidat", "der Kandidat"], ["ansprechpartner", "der Ansprechpartner beim Kunden"]], (x) => { v.empfaenger = x; })),
+        field("Phase in der Pipeline", sel(v.phase, PHASES, (x) => { v.phase = x; }))),
+      h("div", { class: "inline" },
+        field("Auftrag", sel(v.auftrag_id || "", [["", "alle Aufträge"], ...jobs.map((j) => [j.id, j.title + (j.company ? " · " + j.company : "")])], (x) => { v.auftrag_id = x ? Number(x) : null; })),
+        field("Mindestens so lange in der Phase (Tage)", num(v.seit_tagen || 0, (x) => { v.seit_tagen = x; }, { min: 0 }))),
+      h("p", { class: "small muted" }, "Wechselt jemand die Phase, bekommt er aus dieser Routine nichts mehr."));
+    }
+    whoBox.replaceChildren(...parts);
+  };
+
+  // ---- Stufen
+  const stageBox = h("div", {});
+  const refText = () => ({ postfach: "nach der gesendeten Mail", recruiting: "nach Beginn der Phase", adressen: "nach der Freigabe" })[P.wen.art];
+  const drawStages = () => {
+    const rows = P.stufen.map((s, i) => h("div", { class: "row", style: { marginBottom: "8px", flexWrap: "wrap" } },
+      h("b", { style: { width: "64px" } }, "Stufe " + (i + 1)),
+      num(s.nach_tagen ?? 0, (x) => { s.nach_tagen = x || 0; }, { min: 0, style: { width: "80px" }, "aria-label": "Tage" }), h("span", { class: "small muted" }, "Tage " + refText()),
+      sel(s.vorlage_id, ts.templates.map((t) => [t.id, t.name]), (x) => { s.vorlage_id = Number(x); }),
+      P.stufen.length > 1 ? iconBtn("x", "Stufe entfernen", () => { P.stufen.splice(i, 1); drawStages(); }) : null));
+    stageBox.replaceChildren(...rows,
+      h("div", { class: "row" }, h("button", { type: "button", class: "btn sm", onclick: () => { const last = P.stufen[P.stufen.length - 1]; P.stufen.push({ nach_tagen: (last ? last.nach_tagen : 0) + 7, vorlage_id: last ? last.vorlage_id : firstTpl }); drawStages(); } }, icon("plus"), "Stufe hinzufügen"),
+        h("a", { class: "small", href: "#/mail/vorlagen" }, "Texte ansehen und bearbeiten")),
+      h("label", { class: "check", style: { marginTop: "10px" } }, h("input", { type: "checkbox", checked: !!P.wiederholen, onchange: (e) => { P.wiederholen = e.target.checked; } }),
+        h("span", {}, "Letzte Stufe bei jedem Lauf erneut senden (braucht einen Stopp)")));
+  };
+
+  // ---- Stopp und Aktion
+  const stopMails = num(P.stopp.nach_mails, (x) => { P.stopp.nach_mails = x; }, { min: 1, placeholder: "kein" });
+  const stopDate = h("input", { type: "date", value: typeof P.stopp.bis === "number" ? tsToDate(P.stopp.bis) : (P.stopp.bis || ""), oninput: (e) => { P.stopp.bis = e.target.value; } });
+  const modes = [["review", "Ich gebe jede Mail frei", "Mails warten unter Freigaben."], ["draft", "Als Entwurf in Outlook", "Du schickst sie selbst ab."],
+    ["auto", "Automatisch senden", "Ohne Freigabe. Nur Admin."], ["bericht", "Nur Bericht an mich", "Keine Mails, nur eine Liste der Treffer."]];
+  const modeWrap = h("div", { class: "radio-cards", role: "radiogroup", "aria-label": "Was passiert" });
+  const drawModes = () => {
+    const cur = P.aktion === "bericht" ? "bericht" : mode;
+    modeWrap.replaceChildren(...modes.map(([v, t, s]) => {
+      const dis = v === "auto" && !can("admin");
+      return h("label", { class: (cur === v ? "on" : "") + (dis ? " disabled" : "") },
+        h("input", { type: "radio", name: "mode", value: v, checked: cur === v, disabled: dis, onchange: () => { if (v === "bericht") P.aktion = "bericht"; else { P.aktion = "mail"; mode = v; } drawModes(); } }), h("b", {}, t), h("span", {}, s));
+    }));
+  };
+  drawWhen(); drawWho(); drawStages(); drawModes();
+
+  const collect = () => ({ name: name.value, kind: "plan", mode, daily_limit: Number(limit.value), plan: P });
   const previewBtn = h("button", { type: "button", class: "btn" }, icon("eye"), "Vorschau");
   previewBtn.onclick = async () => {
-    err.textContent = ""; previewBox.replaceChildren(h("p", { class: "muted" }, "Suche im Postfach …"));
+    err.textContent = ""; previewBox.replaceChildren(h("p", { class: "muted" }, "Suche Treffer …"));
     try { previewBox.replaceChildren(previewView(await api("POST", "/api/routines/preview", collect()))); }
     catch (e) { previewBox.replaceChildren(); err.textContent = e.message; }
   };
   const save = h("button", { type: "submit", class: "btn primary" }, "Speichern");
-  const label = (t) => h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "6px" } }, t);
+  const card = (title, ...kids) => h("div", { class: "card", style: { marginBottom: "16px" } }, h("h2", {}, title), ...kids);
   const form = h("form", {
     onsubmit: async (e) => {
       e.preventDefault(); err.textContent = ""; save.disabled = true;
@@ -140,36 +213,33 @@ async function pageRoutineForm(id) {
       } catch (ex) { err.textContent = ex.message; save.disabled = false; }
     },
   },
-  h("div", { class: "card", style: { maxWidth: "760px" } },
-    field("Name", name),
-    h("div", { class: "f" }, label("Wann erinnern"),
-      h("div", { class: "row" }, h("span", {}, "Wenn nach"), days, h("span", {}, "Tagen keine Antwort kam"))),
-    field("Text der Erinnerung", tplSel, h("a", { href: "#/mail/vorlagen" }, "Texte ansehen und bearbeiten")),
-    h("div", { class: "f" }, label("Wann sie läuft"),
-      h("div", { class: "row" }, h("div", { class: "seg", role: "group", "aria-label": "Wochentage" }, dayBtns), time),
-      h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Keine Tage gewählt = nur, wenn du sie startest.")),
-    h("div", { class: "f" }, label("Was mit den Mails passiert"), modeWrap),
-    h("details", { style: { marginTop: "8px" } }, h("summary", { class: "small muted" }, "Weitere Regeln (optional)"),
-      h("div", { style: { marginTop: "12px" } },
-        h("div", { class: "inline" }, field("Ältere Mails ignorieren ab (Tagen)", maxAge), field("Höchstens Mails pro Tag", limit)),
-        h("div", { class: "inline" }, field("Nur an diese Domains", only), field("Diese Domains auslassen", excl)),
-        h("div", { class: "inline" }, field("Diese Adressen auslassen", exclMails), field("Postfach", mailbox)),
-        h("div", { class: "inline" }, field("Nur wenn der Betreff enthält", subj), field("Nicht, wenn der Betreff enthält", subjNot))))),
-  err, h("div", { class: "row", style: { marginTop: "16px" } }, save, previewBtn, h("a", { class: "btn ghost", href: id ? "#/mail/routinen/" + id : "#/mail/routinen" }, "Abbrechen")),
+  h("div", { style: { maxWidth: "820px" } },
+    card("Name", name),
+    card("Wann", whenBox),
+    card("An wen", whoBox),
+    card("Welche Mails", stageBox),
+    card("Stopp", h("div", { class: "inline" }, field("Nach so vielen Mails insgesamt", stopMails), field("Spätestens am", stopDate))),
+    card("Was passiert", modeWrap, h("details", { style: { marginTop: "12px" } }, h("summary", { class: "small muted" }, "Grenzen"),
+      h("div", { class: "inline", style: { marginTop: "10px" } }, field("Höchstens Mails pro Tag", limit))))),
+  err, h("div", { class: "row", style: { marginTop: "4px" } }, save, previewBtn, h("a", { class: "btn ghost", href: id ? "#/mail/routinen/" + id : "#/mail/routinen" }, "Abbrechen")),
   h("p", { class: "small muted", style: { marginTop: "8px" } }, "Nach dem Speichern läuft noch nichts. Du siehst die Routine mit Vorschau und gibst sie dann frei."),
   h("div", { style: { marginTop: "16px" } }, previewBox));
-  return h("div", {}, pageHead(id ? "Routine bearbeiten" : "Neue Routine", "Erinnerung an alle, die auf eine gesendete Mail nicht geantwortet haben."), form);
+  return h("div", {}, pageHead(id ? "Routine bearbeiten" : "Neue Routine", "Frei zusammenstellen: wann, an wen, welche Mails, wann Schluss ist."), form);
 }
 
 function previewView(p) {
-  return h("div", { class: "grid g2" },
-    h("div", { class: "card flush" }, h("h2", {}, p.hits.length, " Treffer"),
+  const timeline = (p.timeline || []).length ? h("div", { class: "card flush", style: { marginTop: "16px" } }, h("h2", {}, "Zeitleiste: die nächsten Mails"),
+    h("ul", { class: "list" }, p.timeline.map((x) => h("li", {}, h("div", { class: "grow" }, h("div", { class: "title" }, fmtDT(x.when), " · ", x.to),
+      h("div", { class: "sub" }, "Stufe ", x.stage, " · ", x.template)))))) : null;
+  return h("div", {}, h("div", { class: "grid g2" },
+    h("div", { class: "card flush" }, h("h2", {}, p.report ? "Bericht: " + p.hits.length + " Treffer" : p.hits.length + " jetzt fällig"),
       p.hits.length ? h("ul", { class: "list" }, p.hits.map((x) => h("li", {}, h("div", { class: "grow" }, h("div", { class: "title" }, x.to),
-        h("div", { class: "sub" }, x.subject, " · gesendet ", fmtDate(x.sent_at)), x.error ? h("div", { class: "err" }, x.error) : null)))) : emptyState("Keine Treffer", "Mit diesen Regeln gäbe es gerade nichts zu tun."),
+        h("div", { class: "sub" }, x.stage ? "Stufe " + x.stage + " · " : "", x.subject, x.sent_at ? " · Bezug " + fmtDate(x.sent_at) : ""), x.error ? h("div", { class: "err" }, x.error) : null)))) : emptyState("Gerade nichts fällig", "Die Zeitleiste zeigt, was als Nächstes kommt."),
       p.skipped.length ? h("details", { style: { padding: "0 18px 14px" } }, h("summary", { class: "small muted" }, p.skipped.length, " übersprungen (mit Grund)"),
-        h("ul", { class: "small muted" }, p.skipped.map((s) => h("li", {}, s.to, " – ", s.subject, ": ", h("b", {}, s.reason))))) : null),
+        h("ul", { class: "small muted" }, p.skipped.map((s) => h("li", {}, s.to, s.subject ? " – " + s.subject : "", ": ", h("b", {}, s.reason))))) : null),
     h("div", { class: "card" }, h("h2", {}, "So sieht die erste Mail aus"), p.sample ? [mailPreview(p.sample),
-      (p.sample.fixes || []).length ? h("ul", { class: "notes" }, p.sample.fixes.map((f) => h("li", {}, f))) : null] : h("p", { class: "muted" }, "Keine Mail zum Anzeigen.")));
+      (p.sample.fixes || []).length ? h("ul", { class: "notes" }, p.sample.fixes.map((f) => h("li", {}, f))) : null] : h("p", { class: "muted" }, p.report ? "Statt Mails kommt ein Bericht in deine Benachrichtigungen." : "Keine Mail zum Anzeigen."))),
+    timeline);
 }
 
 async function pageRoutineDetail(id) {

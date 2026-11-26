@@ -67,6 +67,9 @@ class DemoProvider:
     def send_new(self, mailbox, mail, sender_name=""):
         return self._store(mailbox, "demo-test-" + uuid.uuid4().hex[:8], mail, sender_name)
 
+    def draft_new(self, mailbox, mail, sender_name=""):
+        return "demo-draft-" + uuid.uuid4().hex[:12]
+
     def check(self):
         return True, "Demo-Daten aktiv."
 
@@ -244,6 +247,13 @@ class GraphProvider:
         r = self._call("GET", self._base(mailbox) + "/mailFolders('sentitems')/messages?$top=1&$select=subject,sentDateTime")
         items = r.get("value", [])
         return items[0] if items else None
+
+    def draft_new(self, mailbox, mail, sender_name=""):
+        """Neue Mail (nicht als Antwort) als Entwurf ablegen."""
+        d = self._call("POST", self._base(mailbox) + "/messages", {
+            "subject": mail["subject"], "body": {"contentType": "HTML", "content": mail["html"]},
+            "toRecipients": [{"emailAddress": {"address": e, "name": n}} for n, e in mail["to"]]})
+        return d.get("id", "")
 
     def send_new(self, mailbox, mail, sender_name=""):
         self._call("POST", self._base(mailbox) + "/sendMail", {

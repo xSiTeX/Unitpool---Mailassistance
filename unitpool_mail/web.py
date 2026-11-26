@@ -751,6 +751,15 @@ def routine_preview(h, user, b, q, rid):
 @route("POST", "/api/routines/preview", "staff")
 def routine_preview_draft(h, user, b, q):
     """Vorschau für ein noch nicht gespeichertes Formular."""
+    if b.get("kind") == "plan":
+        try:
+            plan = engine.plans.normalize(b.get("plan") or b.get("params"))
+        except engine.plans.PlanError as e:
+            raise ApiError(str(e))
+        acc = getattr(providers.get(), "account", lambda: "")()
+        return engine.preview({"id": None, "kind": "plan", "name": body_str(b, "name") or "Routine", "params": plan,
+                               "mode": b.get("mode") or "review", "daily_limit": b.get("daily_limit") or 20,
+                               "mailbox": (acc or b.get("mailbox") or user.get("mailbox") or user["email"]).lower()})
     test = b.get("kind") == "test_mail"
     r = {"kind": b.get("kind") or "no_reply", "template_id": b.get("template_id"),
          "params": engine.clean_test_params(b.get("params")) if test else engine.clean_params(b.get("params")),
@@ -950,7 +959,7 @@ def user_update(h, user, b, q, uid):
 
 # ================================================================ Einstellungen, Not-Aus, Protokoll
 EDITABLE = ("company", "test_mode", "test_address", "internal_domains", "global_daily_limit", "font", "font_size",
-            "closing", "signature", "digest_to", "digest_time", "digest_mailbox", "backup_keep")
+            "closing", "signature", "digest_to", "digest_time", "digest_mailbox", "backup_keep", "min_interval_seconds")
 
 
 @route("GET", "/api/settings", "viewer")
@@ -968,7 +977,7 @@ def settings_put(h, user, b, q):
         if k in b:
             v = b[k]
             v = ("1" if v else "0") if k == "test_mode" else str(v)[:4000]
-            if k in ("global_daily_limit", "backup_keep") and not v.isdigit():
+            if k in ("global_daily_limit", "backup_keep", "min_interval_seconds") and not v.isdigit():
                 raise ApiError("Tageslimit und Anzahl Backups müssen Zahlen sein.")
             if k == "digest_time" and not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", v):
                 raise ApiError("Uhrzeit der Zusammenfassung bitte als HH:MM.")
@@ -1023,13 +1032,9 @@ def assistant_call(h, user, b, q):
     if len(text) < 5:
         raise ApiError("Bitte beschreibe die Routine in einem Satz.")
     try:
-        p = assistant.propose(text, user)
+        return assistant.build_with_claude(text, user)     # legt die Routine an; läuft erst nach Freigabe
     except assistant.AssistantError as e:
         raise ApiError(str(e), 503)
-    if not p["understood"]:
-        return p
-    r = assistant.save_proposal(p, user)      # als Entwurf; läuft erst nach Freigabe
-    return {"understood": True, "explanation": p["explanation"], "routine_id": r["id"]}
 
 
 # ================================================================ Server

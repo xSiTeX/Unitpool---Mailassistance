@@ -70,6 +70,7 @@ DEFAULT_SETTINGS = {
     "last_digest": "",
     "last_backup": "",
     "backup_keep": "14",
+    "min_interval_seconds": "60",   # kürzester Abstand, den eine Routine haben darf (Admin)
 }
 
 

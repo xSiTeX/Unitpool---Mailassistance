@@ -27,9 +27,9 @@ KEY = os.environ.get("UNITPOOL_API_KEY", "")
 INSTRUCTIONS = """Unitpool-Mailassistant: Routine-Mails der Firma Unitpool (Erinnerungen, wenn Kunden nicht antworten).
 Du bist der Operator. Arbeitsweise:
 1. Überblick mit `uebersicht`. Routinen findet ein festes Skript; du legst sie an, prüfst und steuerst sie.
-2. Neue Routine: Beschreibt der Nutzer, was passieren soll, leg sie mit `routine_vorschlagen` an (eigener Text wörtlich als
-   mailtext). Jede neue oder geänderte Routine ist "nicht freigegeben" und läuft nicht: Der Nutzer gibt sie in der Software
-   unter Mail → Routinen frei. Du kannst nicht freigeben. Modus "review" (jede Mail wartet auf Freigabe) ist Standard.
+2. Routinen baust du mit `routine_bauen` frei aus Bausteinen (wann, an wen, Stufen, Stopp, Mail oder Bericht) und bildest
+   den Wunsch des Nutzers so genau wie möglich ab. Eigene Texte wörtlich als mailtext. Jede neue oder geänderte Routine ist
+   "nicht freigegeben" und läuft nicht: Der Nutzer gibt sie in der Software unter Mail → Routinen frei. Du kannst nicht freigeben.
 3. Versand: `freigabe_entscheiden` mit aktion "send" nur, wenn der Nutzer diese Mails ausdrücklich freigegeben hat
    (bestaetigt=true). Zeig vorher Empfänger und Betreff.
 4. Bei Problemen sofort `not_aus` mit an=true anbieten (nur Admins und Entwickler).
@@ -118,6 +118,9 @@ def preview_text(p):
                                              " | FEHLER: " + x["error"] if x.get("error") else "") for x in p["hits"]]
     if p["skipped"]:
         lines += ["", "Übersprungen:"] + ["- %s | %s: %s" % (s["to"], s["subject"], s["reason"]) for s in p["skipped"]]
+    if p.get("timeline"):
+        lines += ["", "Zeitleiste:"] + ["- %s an %s: Stufe %d (%s)" % (fmt_ts(x["when"]), x["to"], x["stage"], x["template"])
+                                         for x in p["timeline"]]
     if p.get("sample"):
         lines += ["", "Erste Mail – Betreff: %s" % p["sample"]["subject"], p["sample"]["plain"]]
     return "\n".join(lines)
@@ -259,10 +262,7 @@ RO = {"readOnlyHint": True}
 TOOLS = [
     ("uebersicht", "Lagebild: aktive Routinen, wartende Freigaben, heute gesendet, letzte Läufe.", {}, [], t_overview, RO),
     ("routinen_liste", "Alle Routinen mit Regeln als JSON.", {}, [], t_routines, RO),
-    ("routine_vorschau_neu", "Trockenlauf für eine noch nicht gespeicherte Routine: wen würde sie treffen, wie sieht die erste Mail aus. Legt nichts an.",
-     RULES, ["vorlage"], t_preview_new, RO),
     ("routine_vorschau", "Trockenlauf einer bestehenden Routine. Legt nichts an.", {"routine_id": I}, ["routine_id"], t_preview, RO),
-    ("routine_aendern", "Bestehende Routine ändern; nur angegebene Felder werden ersetzt.", dict(RULES, routine_id=I), ["routine_id"], t_update, {}),
     ("routine_starten", "Routine sofort ausführen (erzeugt Freigaben oder sendet im Modus auto).", {"routine_id": I}, ["routine_id"], t_run, {"destructiveHint": False}),
     ("routine_aktiv", "Routine pausieren (aktiv=false) oder fortsetzen (aktiv=true).", {"routine_id": I, "aktiv": B}, ["routine_id", "aktiv"], t_state, {}),
     ("freigaben_liste", "Mails in der Freigabe-Liste. status: pending (wartend), sent, draft, error, discarded.",

@@ -15,7 +15,8 @@
   - `unitpool_mail/engine.py`: Erkennung, Läufe, Versand, Zeitplan. Feste Regeln, keine KI.
   - `compose.py`: Vorlagen und DIN 5008. Die Technik in `din5008.py` stammt aus dem Claude-x-Email-Plugin.
   - `providers.py`: Demo, Microsoft Graph (Firma, App-Rechte) und Outlook (persönliches Postfach zum Testen, Gerätecode-Anmeldung, Token nur im Datenordner).
-  - Routinen-Arten in `engine.KINDS`: `no_reply` (Erinnerung) und `test_mail` (alle N Minuten, mindestens 5, nur an die Testadresse, pausiert nach max_mails, nur Admin/Dev).
+  - Routinen: `plans.py` baut sie frei aus Bausteinen (wann: Zeitplan/Intervall/einmalig; an wen: Adressen/Postfach/Recruiting-Phase; Stufen mit Vorlagen; wiederholen; Stopp; Mail oder Bericht). Claude nutzt dafür `routine_bauen`. Grenzen (kürzester Abstand `min_interval_seconds`, Tageslimits) stellt der Admin ein, nicht der Code. Ausführung bleibt feste Regel, keine KI. Alte Arten `no_reply`/`test_mail` laufen weiter, neue Routinen sind `plan`.
+  - Routinen sind nie nur "keine Antwort → Erinnerung": das ist ein Beispiel unter vielen.
   - `chat.py`: Team-Chat (Kanäle, Gruppen, Direktnachrichten, Dateien, Claude-Kanal). Claude antwortet im Hintergrund-Thread, nur lesend.
   - `calendar_.py`: Kalender (Termine mit Teilnehmern, Sichtbarkeit team/privat), Benachrichtigungen, Erinnerungen (laufen im Scheduler).
   - `recruit.py`: Recruiting-Datenbank (Kandidaten, Kunden, Ansprechpartner, Aufträge, Pipeline, Aktivitäten, Dokumente, Matching, Datenschutz). Löschen nur Admin/Dev, Leser nur lesen.

@@ -159,3 +159,51 @@ def to_routine_form(d):
                                 "subject": d.get("new_template_subject") or "Erinnerung: {{betreff}}",
                                 "salutation": "", "body": d["new_template_body"], "closing": ""}
     return form
+
+
+# ---------------------------------------------------------------- Claude-Feld: dieselben Werkzeuge wie im Chat
+ROUTINE_TOOLS = ("routine_bauen", "vorlagen_anzeigen", "routinen_anzeigen", "team", "auftraege_anzeigen")
+
+
+def build_with_claude(text, user):
+    """Claude baut aus einer Beschreibung eine Routine mit routine_bauen. Sie ist danach nicht freigegeben."""
+    ok, why = available()
+    if not ok:
+        raise AssistantError(why)
+    import anthropic
+    from . import agent
+    tools = [t for t in agent.TOOLS if t["name"] in ROUTINE_TOOLS]
+    start = db.one("SELECT COALESCE(MAX(id), 0) AS n FROM routines")["n"]
+    messages = [{"role": "user", "content":
+                 "Baue genau eine Mail-Routine nach dieser Beschreibung von %s. Fehlt etwas Wesentliches, frag in einem Satz nach, "
+                 "statt zu raten.\n<beschreibung>\n%s\n</beschreibung>" % (user["name"], text)}]
+    client = anthropic.Anthropic()
+    resp = None
+    for _ in range(8):
+        try:
+            resp = client.beta.messages.create(
+                model=config.CLAUDE_MODEL, max_tokens=4000, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                system=agent.system_prompt(user), tools=tools, output_config={"effort": "medium"}, messages=messages)
+        except anthropic.RateLimitError:
+            raise AssistantError("Claude ist gerade ausgelastet. Bitte gleich noch einmal versuchen.")
+        except anthropic.AuthenticationError:
+            raise AssistantError("Claude-Zugang ungültig (API-Key prüfen).")
+        except anthropic.APIStatusError as e:
+            raise AssistantError("Claude-Fehler %s." % e.status_code)
+        except anthropic.APIConnectionError:
+            raise AssistantError("Claude ist nicht erreichbar.")
+        if resp.stop_reason == "refusal":
+            raise AssistantError("Claude hat diese Bitte abgelehnt.")
+        if resp.stop_reason == "pause_turn":
+            messages.append({"role": "assistant", "content": resp.content})
+            continue
+        uses = [b for b in resp.content if b.type == "tool_use"]
+        if resp.stop_reason != "tool_use" or not uses:
+            break
+        messages.append({"role": "assistant", "content": resp.content})
+        messages.append({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": u.id, "content": agent.run(user, u.name, u.input)} for u in uses]})
+    answer = "".join(b.text for b in resp.content if b.type == "text").strip() if resp else ""
+    r = db.one("SELECT id FROM routines WHERE id>? AND created_by=? AND status!='deleted' ORDER BY id DESC LIMIT 1", (start, user["id"]))
+    db.audit(user, "Claude-Feld: Routine beschrieben", text[:200])
+    return {"understood": bool(r), "explanation": answer or "(keine Antwort)", "routine_id": r["id"] if r else None}

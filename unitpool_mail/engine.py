@@ -5,9 +5,9 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from . import auth, compose, config, db, providers
+from . import auth, compose, config, db, plans, providers
 
-KINDS = {"no_reply": "Erinnerung bei fehlender Antwort", "test_mail": "Testmail in festem Abstand"}
+KINDS = {"plan": "Routine nach Bauplan", "no_reply": "Erinnerung bei fehlender Antwort", "test_mail": "Testmail in festem Abstand"}
 TEST_DEFAULTS = {"every_minutes": 5, "max_mails": 12}
 MODES = {"review": "Entwurf zur Freigabe", "draft": "Entwurf in Outlook ablegen", "auto": "Autonom senden"}
 # Jede neue oder geänderte Routine ist erst "proposed" (nicht freigegeben) und läuft nie von selbst.
@@ -67,6 +67,8 @@ def plan_next(routine, after=None):
     """Nächster Lauf: Testmail im festen Abstand, sonst nach Wochentagen und Uhrzeit."""
     if routine.get("kind") == "test_mail":
         return int((after or time.time()) + routine["params"]["every_minutes"] * 60)
+    if routine.get("kind") == "plan":
+        return plans.next_after(routine["params"], after or time.time())
     return next_run(routine.get("schedule"), after)
 
 
@@ -130,6 +132,8 @@ def routine_row(r):
     r["params"] = json.loads(r["params"] or "{}")
     r["schedule"] = json.loads(r["schedule"]) if r["schedule"] else None
     r["schedule_label"] = schedule_label(r["schedule"])
+    if r["kind"] == "plan":
+        r["schedule_label"] = plans.when_text(r["params"]["wann"])
     if r["kind"] == "test_mail":
         r["schedule_label"] = "alle %d Min., Stopp nach %d Mails" % (r["params"].get("every_minutes", 5),
                                                                     r["params"].get("max_mails", 12))
@@ -143,6 +147,8 @@ def routine_row(r):
 def describe(r):
     """Die Routine in einem Absatz normalem Deutsch, für Freigabe und Claude."""
     p = r.get("params") or {}
+    if r.get("kind") == "plan":
+        return plans.describe(p, r)
     if r.get("kind") == "test_mail":
         return "Schickt alle %d Minuten eine Testmail an die Testadresse, höchstens %d." % (
             p.get("every_minutes", 5), p.get("max_mails", 12))
@@ -178,7 +184,15 @@ def save_routine(data, user, rid=None):
     kind = data.get("kind") or "no_reply"
     if kind not in KINDS:
         raise RoutineError("Unbekannte Art.")
-    tpl = db.one("SELECT id FROM templates WHERE id=?", (data.get("template_id"),))
+    if kind == "plan":
+        try:
+            plan = plans.normalize(data.get("plan") or data.get("params"))
+        except plans.PlanError as e:
+            raise RoutineError(str(e))
+        first = (plan["stufen"] or [{}])[0].get("vorlage_id") or data.get("template_id")
+        tpl = db.one("SELECT id FROM templates WHERE id=?", (first,)) or db.one("SELECT id FROM templates ORDER BY id LIMIT 1")
+    else:
+        tpl = db.one("SELECT id FROM templates WHERE id=?", (data.get("template_id"),))
     if not tpl:
         raise RoutineError("Bitte eine Vorlage wählen.")
     mode = data.get("mode") or "review"
@@ -192,8 +206,11 @@ def save_routine(data, user, rid=None):
         mode = "auto"
     if mode == "auto" and not auth.is_admin(user):
         raise RoutineError("Autonom senden darf nur ein Admin einschalten.")
-    params = clean_test_params(data.get("params")) if kind == "test_mail" else clean_params(data.get("params"))
-    sched = None if kind == "test_mail" else clean_schedule(data.get("schedule"))
+    if kind == "plan":
+        params, sched = plan, None
+    else:
+        params = clean_test_params(data.get("params")) if kind == "test_mail" else clean_params(data.get("params"))
+        sched = None if kind == "test_mail" else clean_schedule(data.get("schedule"))
     if kind == "test_mail":
         params["after_id"] = last_outbox_id()     # Zähler beginnt beim Speichern neu
     try:
@@ -240,7 +257,14 @@ def approve_routine(rid, user):
         raise RoutineError("Nur eigene Routinen freigeben (oder ein Admin).")
     if r["mode"] == "auto" and not auth.is_admin(user):
         raise RoutineError("Autonom sendende Routinen gibt nur ein Admin frei.")
-    first = db.now() if r["kind"] == "test_mail" else plan_next(r)     # Testmail: erste Mail beim nächsten Takt
+    if r["kind"] == "plan":
+        prm = dict(r["params"], approved_at=db.now(), after_id=last_outbox_id())   # Zähler "Stopp nach N" ab Freigabe
+        first = plans.first_run(prm)
+        if not first:
+            raise RoutineError("Der Zeitplan hat keinen nächsten Termin (Tage oder Datum prüfen).")
+        db.x("UPDATE routines SET params=? WHERE id=?", (json.dumps(prm), rid))
+    else:
+        first = db.now() if r["kind"] == "test_mail" else plan_next(r)     # Testmail: erste Mail beim nächsten Takt
     db.x("UPDATE routines SET status='active', approved_by=?, next_run=? WHERE id=?", (user["id"], first, rid))
     db.audit(user, "Routine freigegeben", "%s (%s, %s)" % (r["name"], r["mode_label"], r["schedule_label"]))
     return get_routine(rid)
@@ -356,8 +380,10 @@ def build_mail(routine, hit, template, settings, now=None):
 
 def preview(routine, provider=None):
     """Trockenlauf: zeigt Treffer und erste Mail, ohne etwas anzulegen."""
-    tpl = db.one("SELECT * FROM templates WHERE id=?", (routine["template_id"],))
+    tpl = db.one("SELECT * FROM templates WHERE id=?", (routine.get("template_id"),))
     s = db.settings()
+    if routine.get("kind") == "plan":
+        return plans.preview(routine, provider)
     if routine.get("kind") == "test_mail":
         mail = build_test_mail(routine, tpl, s, 1)
         return {"hits": [{"to": mail["to"][0][1], "subject": mail["subject"], "sent_at": db.now()}],
@@ -419,6 +445,12 @@ def _run(rid, started_by, user, provider, now):
             raise RoutineError("Die Vorlage dieser Routine gibt es nicht mehr.")
         if routine["kind"] == "test_mail":
             _run_test(routine, run_id, tpl, s, provider, now, log, counts)
+            return finish("done")
+        if routine["kind"] == "plan":
+            if plans.run(routine, run_id, s, provider, now or time.time(), log, counts):
+                db.x("UPDATE routines SET status='paused', next_run=NULL WHERE id=?", (rid,))
+                routine["status"] = "paused"
+                db.audit(None, "Routine fertig", "%s: %s" % (routine["name"], (log[-1] if log else {}).get("reason", "")))
             return finish("done")
         hits, skipped = find_no_reply(routine, now=now, provider=provider)
         counts["found"] = len(hits)
@@ -570,7 +602,10 @@ def deliver(oid, user, action="send", provider=None):
     name = sender_name(o["mailbox"])
     try:
         if action == "draft":
-            p.draft_reply(o["mailbox"], o["message_id"], mail, name)
+            if o["message_id"]:
+                p.draft_reply(o["mailbox"], o["message_id"], mail, name)
+            else:
+                p.draft_new(o["mailbox"], mail, name)
             status, note = "draft", "Entwurf im Postfach abgelegt"
         elif s["test_mode"] == "1":
             test = (s["test_address"] or "").strip()
@@ -579,8 +614,11 @@ def deliver(oid, user, action="send", provider=None):
             tmail = dict(mail, to=[("Test", test)], subject="[TEST an %s] %s" % (o["to_label"], mail["subject"]))
             p.send_new(o["mailbox"], tmail, name)
             status, note = "sent", "Testmodus: an %s statt an %s" % (test, o["to_label"])
-        else:
+        elif o["message_id"]:
             p.send_reply(o["mailbox"], o["message_id"], mail, name)
+            status, note = "sent", "gesendet an %s" % o["to_label"]
+        else:
+            p.send_new(o["mailbox"], mail, name)
             status, note = "sent", "gesendet an %s" % o["to_label"]
         db.x("UPDATE outbox SET status=?, decided_by=?, decided_at=?, sent_at=?, error=? WHERE id=?",
              (status, (user or {}).get("id"), db.now(), db.now() if status == "sent" else None, note, oid))

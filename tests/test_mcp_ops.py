@@ -50,13 +50,11 @@ class McpTests(Base):
         self.assertIsNone(mcp_server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
 
     def test_operator_flow(self):
-        text, err = self.tool("routine_vorschau_neu", vorlage="Erinnerung keine Antwort")
-        self.assertFalse(err, text)
-        self.assertIn("4 Treffer", text)
-        text, err = self.tool("routine_vorschlagen", name="Claude-Routine", vorlage="Erinnerung keine Antwort", wochentage=["Mo"], uhrzeit="09:00")
+        text, err = self.tool("routine_bauen", name="Claude-Routine", wann={"art": "zeitplan", "tage": ["Mo"], "uhrzeit": "09:00"},
+                              wen={"art": "postfach"}, stufen=[{"nach_tagen": 21, "vorlage": "Erinnerung keine Antwort"}])
         self.assertFalse(err, text)
         self.assertIn("NICHT freigegeben", text)
-        self.assertIn("4 Treffer", text)
+        self.assertIn("4 Mails", text)
         rid = int(text.split("#")[1].split(" ")[0])
         self.assertEqual(engine.get_routine(rid)["status"], "proposed")
         self.assertIn("nicht freigegeben", self.tool("routine_starten", routine_id=rid)[0])   # Claude startet nichts
@@ -64,8 +62,9 @@ class McpTests(Base):
         with self.assertRaises(mcp_server.ApiError) as cm:                                     # und gibt nicht frei
             mcp_server.call("POST", "/api/routines/%d/approve" % rid)
         self.assertIn("403", str(cm.exception))
-        text, _ = self.tool("routine_aendern", routine_id=rid, tageslimit=3)
-        self.assertIn("neu freigegeben", text)
+        text, _ = self.tool("routine_bauen", routine_id=rid, name="Claude-Routine", tageslimit=3, wann={"art": "zeitplan", "tage": ["Mo"]},
+                            wen={"art": "postfach"}, stufen=[{"nach_tagen": 21, "vorlage": "Erinnerung keine Antwort"}])
+        self.assertIn("geändert, NICHT freigegeben", text)
         self.assertEqual(engine.get_routine(rid)["daily_limit"], 3)
         engine.approve_routine(rid, self.admin)                                               # der Mensch in der Software
         text, _ = self.tool("routine_starten", routine_id=rid)
@@ -87,7 +86,7 @@ class McpTests(Base):
         k = auth.create_api_key(viewer, "Leser-Claude")
         mcp_server.KEY = k["key"]
         self.assertFalse(self.tool("uebersicht")[1])
-        text, err = self.tool("routine_vorschlagen", name="x", vorlage="Erinnerung keine Antwort")
+        text, err = self.tool("routine_bauen", name="x", wann={"art": "zeitplan"}, wen={"art": "postfach"})
         self.assertIn("keine Berechtigung", text)
         self.assertFalse(db.q("SELECT id FROM routines"))
         auth.revoke_api_key(viewer, k["id"])

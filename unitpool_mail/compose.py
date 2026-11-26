@@ -16,6 +16,10 @@ FIELDS = {
     "tage": "Tage seit der ursprünglichen Mail",
     "heute": "Heutiges Datum (TT.MM.JJJJ)",
     "absender": "Name des Absenders",
+    "auftrag": "Titel des Auftrags (Recruiting)",
+    "kunde": "Firma des Kunden (Recruiting)",
+    "kandidat": "Name des Kandidaten (Recruiting)",
+    "stufe": "Nummer der Mail in der Reihe (1, 2, 3 …)",
 }
 
 DEFAULT_TEMPLATES = [

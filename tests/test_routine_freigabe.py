@@ -11,17 +11,17 @@ from test_core import Base  # noqa: E402
 
 class ClaudeRoutineTests(Base):
     def test_claude_proposes_with_own_text(self):
-        text = agent.run(self.admin, "routine_vorschlagen", {
-            "name": "Nachfassen Angebote", "tage": 14, "wochentage": ["Mo", "Do"], "uhrzeit": "08:30",
-            "mailtext": "kurze Nachfrage zu unserem Angebot vom {{gesendet_am}}: Passt das so für Sie?",
-            "betreff_enthaelt": "Angebot"})
+        text = agent.run(self.admin, "routine_bauen", {
+            "name": "Nachfassen Angebote", "wann": {"art": "zeitplan", "tage": ["Mo", "Do"], "uhrzeit": "08:30"},
+            "wen": {"art": "postfach", "betreff_enthaelt": "Angebot"},
+            "stufen": [{"nach_tagen": 14, "mailtext": "kurze Nachfrage zu unserem Angebot vom {{gesendet_am}}: Passt das so für Sie?"}]})
         self.assertIn("NICHT freigegeben", text)
         r = engine.routine_row(db.one("SELECT * FROM routines ORDER BY id DESC LIMIT 1"))
         self.assertEqual((r["status"], r["next_run"], r["mode"]), ("proposed", None, "review"))
-        self.assertEqual(r["schedule"], {"days": [0, 3], "time": "08:30"})
+        self.assertEqual(r["params"]["wann"], {"art": "zeitplan", "tage": [0, 3], "uhrzeit": "08:30"})
         tpl = db.one("SELECT * FROM templates WHERE id=?", (r["template_id"],))
         self.assertIn("kurze Nachfrage zu unserem Angebot", tpl["body"])        # Text des Nutzers wörtlich
-        self.assertIn("seit 14 Tagen", r["summary"])
+        self.assertIn("14 Tage nach Bezug", r["summary"])
         self.assertIn("Mo, Do um 08:30 Uhr", r["summary"])
         self.assertIn("Jede Mail wartet auf Freigabe", r["summary"])
         # Läuft nicht, bis ein Mensch freigibt
@@ -32,10 +32,14 @@ class ClaudeRoutineTests(Base):
         self.assertEqual(engine.get_routine(r["id"])["status"], "active")
 
     def test_errors_and_rights(self):
-        self.assertIn("gibt es nicht", agent.run(self.admin, "routine_vorschlagen", {"name": "x", "vorlage": "Gibt es nicht"}))
-        self.assertIn("Unbekannter Platzhalter", agent.run(self.admin, "routine_vorschlagen", {"name": "x", "mailtext": "Hallo {{kundennummer}}"}))
+        W = {"wann": {"art": "zeitplan"}, "wen": {"art": "postfach"}}
+        self.assertIn("gibt es nicht", agent.run(self.admin, "routine_bauen", dict(W, name="x", stufen=[{"vorlage": "Gibt es nicht"}])))
+        self.assertIn("Unbekannter Platzhalter", agent.run(self.admin, "routine_bauen", dict(W, name="x", stufen=[{"mailtext": "Hallo {{kundennummer}}"}])))
+        self.assertIn("Kürzester erlaubter Abstand", agent.run(self.admin, "routine_bauen", {
+            "name": "x", "wann": {"art": "intervall", "alle": 10, "einheit": "sekunden"},
+            "wen": {"art": "adressen", "adressen": ["a@b.de"]}, "stufen": [{"vorlage": "Erinnerung keine Antwort"}]}))
         viewer, _ = auth.create_member("Lea Leser", "lea@unitpool.de", "viewer", self.admin)
-        self.assertIn("keine Berechtigung", agent.run(viewer, "routine_vorschlagen", {"name": "x"}))
+        self.assertIn("keine Berechtigung", agent.run(viewer, "routine_bauen", {"name": "x"}))
         self.assertFalse(db.q("SELECT id FROM routines"))
         self.assertIn("Noch keine Routinen", agent.run(viewer, "routinen_anzeigen", {}))
 

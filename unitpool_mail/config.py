@@ -44,4 +44,4 @@ CLAUDE_MODEL = os.environ.get("UNITPOOL_CLAUDE_MODEL", "claude-opus-5-5")
 
 SESSION_DAYS = 14
 INVITE_DAYS = 7
-SCHEDULER_SECONDS = 20
+SCHEDULER_SECONDS = 5     # Takt des Zeitplans; der kürzeste Abstand einer Routine ist eine Admin-Einstellung
