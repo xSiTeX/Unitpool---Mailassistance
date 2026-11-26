@@ -44,7 +44,7 @@ Es erscheint ein Code und die Adresse `https://www.microsoft.com/link`. Dort den
 2. Routine beschreiben, auf einem von drei Wegen:
    - in der Software unter **Mail → Routinen** im Feld **Mit Claude erstellen**,
    - im **Claude-Chat** der Software,
-   - in Claude Code oder Claude Desktop über den MCP-Server `unitpool` (Werkzeug `routine_vorschlagen`).
+   - in Claude Code oder Claude Desktop über den MCP-Server `unitpool` (Werkzeug `routine_bauen`).
    Oder von Hand mit **Neue Routine**.
 3. Die Routine ist danach **nicht freigegeben** und läuft nicht. Ihre Seite zeigt in einem Absatz, was sie tut, dazu die Vorschau mit echten Treffern aus deinem Postfach.
 4. **Freigeben** startet sie. Claude kann nicht freigeben, das macht immer ein Mensch in der Software. Jede spätere Änderung braucht eine neue Freigabe.

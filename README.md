@@ -36,7 +36,7 @@ Danach im Browser `http://localhost:8080` öffnen.
 ## So funktioniert es
 
 1. **Vorlage:** Ein fester Text mit Platzhaltern wie `{{vorname}}`, `{{gesendet_am}}` oder `{{betreff}}`. Anrede, Gruß, Signatur und das DIN-5008-Layout setzt die Software selbst.
-2. **Routine:** Legt fest, was erledigt wird, zum Beispiel: "21 Tage keine Antwort, Mo–Fr um 9:00 Uhr, zur Freigabe, höchstens 20 pro Tag". Anlegen kannst du sie per Formular oder mit einem Satz an Claude.
+2. **Routine:** Legt fest, was erledigt wird, zum Beispiel: "Kandidaten beim Kunden: nach 7 Tagen Zwischenstand, nach 21 Tagen zweiter Zwischenstand, Mo–Fr um 9:00 Uhr, zur Freigabe". Sie wird aus Bausteinen zusammengesetzt (wann, an wen, Stufen, Stopp, Mail oder Bericht). Anlegen kannst du sie per Formular oder mit einem Satz an Claude.
 3. **Lauf:** Ein festes Skript sucht die Fälle. Es überspringt alles, wo jemand geantwortet hat, wo nur eine Abwesenheitsnotiz kam, wo die Adresse intern oder ausgeschlossen ist oder wo schon erinnert wurde. Danach erzeugt es die Mails.
 4. **Freigabe:** Mails einzeln oder gesammelt senden, als Entwurf im Postfach ablegen oder verwerfen. Im Modus "autonom", den nur ein Admin einschalten darf, gehen sie ohne Freigabe raus.
 5. **Sicherheit:**

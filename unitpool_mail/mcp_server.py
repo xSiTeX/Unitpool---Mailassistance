@@ -24,7 +24,7 @@ else:   # als Skript gestartet: python <repo>/unitpool_mail/mcp_server.py
 URL = (os.environ.get("UNITPOOL_URL") or "http://localhost:8080").rstrip("/")
 KEY = os.environ.get("UNITPOOL_API_KEY", "")
 
-INSTRUCTIONS = """Unitpool-Mailassistant: Routine-Mails der Firma Unitpool (Erinnerungen, wenn Kunden nicht antworten).
+INSTRUCTIONS = """Unitpool-Mailassistant: wiederkehrende Mails und Auswertungen der Firma Unitpool (z. B. Zwischenstände an Kandidaten, Mails an feste Adressen, Nachfassen, Berichte).
 Du bist der Operator. Arbeitsweise:
 1. Überblick mit `uebersicht`. Routinen findet ein festes Skript; du legst sie an, prüfst und steuerst sie.
 2. Routinen baust du mit `routine_bauen` frei aus Bausteinen (wann, an wen, Stufen, Stopp, Mail oder Bericht) und bildest

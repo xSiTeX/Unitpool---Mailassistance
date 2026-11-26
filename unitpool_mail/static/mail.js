@@ -11,7 +11,7 @@ async function pageOverview() {
       h("div", { class: "sub" }, r.schedule_label, " · von ", r.owner || "?", r.next_run ? " · nächster Lauf " + fmtRel(r.next_run) : "")),
     modeBadge(r.mode), routineBadge(r),
     can("staff") ? h("button", { class: "btn sm", disabled: r.running || ME.kill_switch, onclick: () => runNow(r.id) }, icon("play"), "Starten") : null)))
-    : emptyState("Noch keine Routine", "Lege die erste an, zum Beispiel eine Erinnerung nach 3 Wochen ohne Antwort.", can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null);
+    : emptyState("Noch keine Routine", "Lege die erste an: beschreib sie Claude oder stell sie selbst zusammen. Zum Beispiel Zwischenstände an Kandidaten, Mails an feste Adressen oder ein Wochenbericht.", can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null);
   const runs = d.runs.length ? h("ul", { class: "list" }, d.runs.map((r) => h("li", {},
     h("div", { class: "grow" }, h("a", { href: "#/mail/laeufe/" + r.id, class: "title" }, r.routine || "Routine"),
       h("div", { class: "sub" }, fmtDT(r.started), " · ", r.started_by, " · ", r.found, " gefunden, ", r.queued, " zur Freigabe, ", r.sent, " gesendet")),
@@ -93,11 +93,11 @@ async function pageRoutineForm(id) {
   let jobs = [];
   if (perm("datenbank")) { try { jobs = (await api("GET", "/api/rc/jobs?status=alle")).jobs || []; } catch (e) { jobs = []; } }
   const r = id ? (await api("GET", "/api/routines/" + id)).routine : null;
-  const firstTpl = ts.templates[0] && ts.templates[0].id;
+  // Neutraler Start: nichts deutet auf eine bestimmte Art Routine hin, die Vorlage wählt der Mitarbeiter selbst.
   const P = r && r.kind === "plan" ? JSON.parse(JSON.stringify(r.params)) : {
     wann: { art: "zeitplan", tage: [0, 1, 2, 3, 4], uhrzeit: "09:00" },
-    wen: { art: "postfach", max_alter_tage: 60, nur_ohne_antwort: true },
-    stufen: [{ nach_tagen: 21, vorlage_id: firstTpl }], wiederholen: false, stopp: {}, aktion: "mail" };
+    wen: { art: "adressen", adressen: [] },
+    stufen: [{ nach_tagen: 0, vorlage_id: null }], wiederholen: false, stopp: {}, aktion: "mail" };
   P.stopp = P.stopp || {};
   const name = h("input", { type: "text", value: r ? r.name : "", placeholder: "z. B. Zwischenstand Kandidaten", required: true });
   let mode = r ? r.mode : "review";
@@ -136,7 +136,7 @@ async function pageRoutineForm(id) {
   const whoBox = h("div", {});
   const drawWho = () => {
     const v = P.wen;
-    const parts = [h("div", { class: "f" }, sel(v.art, [["postfach", "Empfänger meiner gesendeten Mails"], ["recruiting", "Kandidaten oder Kunden aus der Datenbank"], ["adressen", "Feste Adressen"]],
+    const parts = [h("div", { class: "f" }, sel(v.art, [["adressen", "Feste Adressen"], ["recruiting", "Kandidaten oder Kunden aus der Datenbank"], ["postfach", "Empfänger meiner gesendeten Mails"]],
       (a) => { P.wen = a === "postfach" ? { art: a, max_alter_tage: 60, nur_ohne_antwort: true } : a === "recruiting" ? { art: a, phase: "vorgestellt", empfaenger: "kandidat", seit_tagen: 0 } : { art: a, adressen: [] }; drawWho(); drawStages(); }))];
     if (v.art === "adressen") {
       parts.push(field("Adressen", h("textarea", { placeholder: "eine pro Zeile oder mit Komma", oninput: (e) => { v.adressen = e.target.value; } }, Array.isArray(v.adressen) ? v.adressen.join("\n") : (v.adressen || ""))));
@@ -169,10 +169,10 @@ async function pageRoutineForm(id) {
     const rows = P.stufen.map((s, i) => h("div", { class: "row", style: { marginBottom: "8px", flexWrap: "wrap" } },
       h("b", { style: { width: "64px" } }, "Stufe " + (i + 1)),
       num(s.nach_tagen ?? 0, (x) => { s.nach_tagen = x || 0; }, { min: 0, style: { width: "80px" }, "aria-label": "Tage" }), h("span", { class: "small muted" }, "Tage " + refText()),
-      sel(s.vorlage_id, ts.templates.map((t) => [t.id, t.name]), (x) => { s.vorlage_id = Number(x); }),
+      sel(s.vorlage_id || "", [...(s.vorlage_id ? [] : [["", "Vorlage wählen …"]]), ...ts.templates.map((t) => [t.id, t.name])], (x) => { s.vorlage_id = x ? Number(x) : null; }),
       P.stufen.length > 1 ? iconBtn("x", "Stufe entfernen", () => { P.stufen.splice(i, 1); drawStages(); }) : null));
     stageBox.replaceChildren(...rows,
-      h("div", { class: "row" }, h("button", { type: "button", class: "btn sm", onclick: () => { const last = P.stufen[P.stufen.length - 1]; P.stufen.push({ nach_tagen: (last ? last.nach_tagen : 0) + 7, vorlage_id: last ? last.vorlage_id : firstTpl }); drawStages(); } }, icon("plus"), "Stufe hinzufügen"),
+      h("div", { class: "row" }, h("button", { type: "button", class: "btn sm", onclick: () => { const last = P.stufen[P.stufen.length - 1]; P.stufen.push({ nach_tagen: (last ? last.nach_tagen : 0) + 7, vorlage_id: last ? last.vorlage_id : null }); drawStages(); } }, icon("plus"), "Stufe hinzufügen"),
         h("a", { class: "small", href: "#/mail/vorlagen" }, "Texte ansehen und bearbeiten")),
       h("label", { class: "check", style: { marginTop: "10px" } }, h("input", { type: "checkbox", checked: !!P.wiederholen, onchange: (e) => { P.wiederholen = e.target.checked; } }),
         h("span", {}, "Letzte Stufe bei jedem Lauf erneut senden (braucht einen Stopp)")));
