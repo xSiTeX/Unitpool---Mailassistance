@@ -195,7 +195,7 @@ async function pageEventForm(m) {
     h("div", { class: "inline" }, field("Erinnerung", remind), field("Sichtbar für", vis)), field("Notiz", note), err,
     h("div", { class: "row", style: { marginTop: "6px" } }, save, h("a", { class: "btn ghost", href: back }, "Abbrechen")));
   setTimeout(() => title.focus(), 0);
-  return h("div", {}, pageHead(isNew ? "Neuer Termin" : "Termin bearbeiten", isNew ? "Trag einen Termin für dich oder für Kollegen ein." : "Angelegt von " + (ev.creator || "?") + "."), form);
+  return h("div", {}, pageHead(isNew ? "Neuer Termin" : "Termin bearbeiten", isNew ? tip("Trag einen Termin für dich oder für Kollegen ein.") : "Angelegt von " + (ev.creator || "?") + "."), form);
 }
 
 async function pageCalendar() {
@@ -247,7 +247,7 @@ async function pageCalendar() {
   const quick = can("staff") ? smartBox(reload) : null;
   const legend = h("div", { class: "legend", "aria-label": "Farben" }, Object.entries(d.kinds).map(([k, v]) => h("span", {}, h("span", { class: "ev-dot k-" + k }), v)));
   return h("div", {},
-    pageHead("Kalender", "Termine für dich und für Kollegen. Private Termine sehen nur die Teilnehmer.",
+    pageHead("Kalender", tip("Termine für dich und für Kollegen. Private Termine sehen nur die Teilnehmer."),
       can("staff") ? h("a", { class: "btn primary", href: "#/kalender/termin/neu?d=" + (today >= dayKey(from) && today < dayKey(to) ? today : dayKey(from)) }, icon("plus"), "Termin anlegen") : null),
     quick,
     h("div", { class: "cal-bar" },

@@ -23,7 +23,7 @@ async function pageOverview() {
     : emptyState("Noch nichts passiert", "");
   scheduleRefresh(15000);
   return h("div", {},
-    pageHead("Mail-Assistant", "Was läuft, was wartet, was passiert ist.",
+    pageHead("Mail-Assistant", tip("Was läuft, was wartet, was passiert ist."),
       can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null),
     h("div", { class: "stats" }, stat(s.active, "aktive Routinen"), stat(s.pending, "warten auf Freigabe"),
       stat(s.sent_today + " / " + s.limit, "heute gesendet (Tageslimit)"), stat(s.errors, "Fehler (7 Tage)", true)),
@@ -57,7 +57,7 @@ async function pageRoutines() {
       h("td", { class: "small" }, fmtDT(r.last_run)), h("td", { class: "small" }, r.owner || "–"))))))
     : h("div", { class: "card" }, emptyState("Noch keine Routine", "Beschreib oben in einem Satz, was passieren soll, oder lege sie von Hand an."));
   return h("div", {},
-    pageHead("Routinen", "Wiederkehrende Abläufe. Feste Regeln suchen die Fälle, Claude hilft beim Anlegen.",
+    pageHead("Routinen", tip("Wiederkehrende Abläufe. Feste Regeln suchen die Fälle, Claude hilft beim Anlegen. Jede Routine läuft erst, wenn ein Mensch sie freigibt."),
       can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null),
     can("staff") ? (ME.assistant.ok ? claudeBox() : claudeAppHint()) : null, h("div", { style: { height: "16px" } }), list);
 }
@@ -76,16 +76,18 @@ function claudeBox() {
     btn.disabled = false; btn.replaceChildren(icon("spark"), "Routine erstellen");
   };
   return h("div", { class: "card claude" }, h("h2", {}, icon("spark"), " Mit Claude erstellen"),
-    h("p", { class: "muted small" }, "Beschreib in normalen Worten, was passieren soll: wer wann welche Mail bekommt, in Stufen, im Abstand, einmalig oder als Bericht. Claude baut die Routine. Sie läuft erst, wenn du sie freigibst. Das geht auch im ",
-      h("a", { href: "#/chat/claude" }, "Claude-Chat"), "."),
+    h("p", { class: "muted small" }, "Beschreib in normalen Worten, was passieren soll.",
+      tip("Wer wann welche Mail bekommt, in Stufen, im Abstand, einmalig oder als Bericht. Claude baut die Routine. Sie läuft erst, wenn du sie freigibst. Das geht auch im ",
+        h("a", { href: "#/chat/claude" }, "Claude-Chat"), ".")),
     ta, h("div", { class: "row", style: { marginTop: "10px" } }, btn, ME.assistant.ok ? null : h("span", { class: "small muted" }, "Claude ist hier noch nicht verbunden: ", ME.assistant.info)), out);
 }
 
 // Ohne API-Schlüssel auf dem Server: Routinen beschreibt man Claude in der eigenen Claude-App (Konnektor Unitpool).
 function claudeAppHint() {
   return h("div", { class: "card claude" }, h("h2", {}, icon("spark"), " Mit Claude erstellen"),
-    h("p", { class: "muted small", style: { margin: 0 } }, "Beschreib die Routine Claude in deiner Claude-App, zum Beispiel: „Kandidaten, die beim Kunden vorgestellt sind, bekommen nach 7 Tagen einen Zwischenstand.“ Claude baut sie hier als „nicht freigegeben“, du prüfst sie und gibst sie frei. Verbinden: ",
-      h("a", { href: "#/einstellungen" }, "Einstellungen → Claude-Zugang"), "."));
+    h("p", { class: "muted small", style: { margin: 0 } }, "Beschreib die Routine Claude in deiner Claude-App.",
+      tip("Zum Beispiel: „Kandidaten, die beim Kunden vorgestellt sind, bekommen nach 7 Tagen einen Zwischenstand.“ Claude baut sie hier als „nicht freigegeben“, du prüfst sie und gibst sie frei. Verbinden: ",
+        h("a", { href: "#/einstellungen" }, "Einstellungen → Claude-Zugang"), ".")));
 }
 
 // Routine nach Bauplan: Wann · An wen · Stufen · Stopp · Was passiert. Dieselben Bausteine nutzt Claude (routine_bauen).
@@ -128,8 +130,8 @@ async function pageRoutineForm(id) {
         const b = h("button", { type: "button", class: on.has(i) ? "on" : null, "aria-pressed": on.has(i) ? "true" : "false" }, lbl);
         b.onclick = () => { on.has(i) ? on.delete(i) : on.add(i); w.tage = [...on].sort(); b.classList.toggle("on"); b.setAttribute("aria-pressed", on.has(i)); };
         return b;
-      })), h("input", { type: "time", value: w.uhrzeit || "09:00", style: { width: "120px" }, oninput: (e) => { w.uhrzeit = e.target.value; } })),
-      h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Keine Tage gewählt = täglich."));
+      })), h("input", { type: "time", value: w.uhrzeit || "09:00", style: { width: "120px" }, oninput: (e) => { w.uhrzeit = e.target.value; } }),
+      tip("Keine Tage gewählt = täglich.")));
     } else if (w.art === "intervall") {
       parts.push(h("div", { class: "row" }, h("span", {}, "alle"), num(w.alle, (v) => { w.alle = v; }, { min: 1, style: { width: "90px" } }),
         sel(w.einheit, [["sekunden", "Sekunden"], ["minuten", "Minuten"], ["stunden", "Stunden"], ["tage", "Tage"]], (v) => { w.einheit = v; })));
@@ -160,11 +162,10 @@ async function pageRoutineForm(id) {
     } else {
       parts.push(h("div", { class: "inline" },
         field("Wer bekommt die Mail", sel(v.empfaenger, [["kandidat", "der Kandidat"], ["ansprechpartner", "der Ansprechpartner beim Kunden"]], (x) => { v.empfaenger = x; })),
-        field("Phase in der Pipeline", sel(v.phase, PHASES, (x) => { v.phase = x; }))),
+        field("Phase in der Pipeline", sel(v.phase, PHASES, (x) => { v.phase = x; }), "Wechselt jemand die Phase, bekommt er aus dieser Routine nichts mehr.")),
       h("div", { class: "inline" },
         field("Auftrag", sel(v.auftrag_id || "", [["", "alle Aufträge"], ...jobs.map((j) => [j.id, j.title + (j.company ? " · " + j.company : "")])], (x) => { v.auftrag_id = x ? Number(x) : null; })),
-        field("Mindestens so lange in der Phase (Tage)", num(v.seit_tagen || 0, (x) => { v.seit_tagen = x; }, { min: 0 }))),
-      h("p", { class: "small muted" }, "Wechselt jemand die Phase, bekommt er aus dieser Routine nichts mehr."));
+        field("Mindestens so lange in der Phase (Tage)", num(v.seit_tagen || 0, (x) => { v.seit_tagen = x; }, { min: 0 }))));
     }
     whoBox.replaceChildren(...parts);
   };
@@ -228,10 +229,10 @@ async function pageRoutineForm(id) {
     card("Stopp", h("div", { class: "inline" }, field("Nach so vielen Mails insgesamt", stopMails), field("Spätestens am", stopDate))),
     card("Was passiert", modeWrap, h("details", { style: { marginTop: "12px" } }, h("summary", { class: "small muted" }, "Grenzen"),
       h("div", { class: "inline", style: { marginTop: "10px" } }, field("Höchstens Mails pro Tag", limit))))),
-  err, h("div", { class: "row", style: { marginTop: "4px" } }, save, previewBtn, h("a", { class: "btn ghost", href: id ? "#/mail/routinen/" + id : "#/mail/routinen" }, "Abbrechen")),
-  h("p", { class: "small muted", style: { marginTop: "8px" } }, "Nach dem Speichern läuft noch nichts. Du siehst die Routine mit Vorschau und gibst sie dann frei."),
+  err, h("div", { class: "row", style: { marginTop: "4px" } }, save, previewBtn, h("a", { class: "btn ghost", href: id ? "#/mail/routinen/" + id : "#/mail/routinen" }, "Abbrechen"),
+    tip("Nach dem Speichern läuft noch nichts. Du siehst die Routine mit Vorschau und gibst sie dann frei.")),
   h("div", { style: { marginTop: "16px" } }, previewBox));
-  return h("div", {}, pageHead(id ? "Routine bearbeiten" : "Neue Routine", "Frei zusammenstellen: wann, an wen, welche Mails, wann Schluss ist."), form);
+  return h("div", {}, pageHead(id ? "Routine bearbeiten" : "Neue Routine", tip("Frei zusammenstellen: wann, an wen, welche Mails, wann Schluss ist.")), form);
 }
 
 function previewView(p) {
@@ -271,9 +272,8 @@ async function pageRoutineDetail(id) {
   };
   if (!proposed) scheduleRefresh(10000);
   const approveCard = proposed ? h("div", { class: "card claude", style: { marginBottom: "16px" } },
-    h("h2", {}, "Noch nicht freigegeben"),
+    h("h2", {}, "Noch nicht freigegeben", tip("Prüf die Vorschau unten. Erst nach der Freigabe läuft die Routine.")),
     h("p", {}, r.summary),
-    h("p", { class: "small muted" }, "Prüf die Vorschau unten. Erst nach der Freigabe läuft die Routine."),
     mine ? h("div", { class: "row", style: { marginTop: "12px" } },
       h("button", { class: "btn primary", onclick: approve }, icon("check"), "Freigeben"),
       h("a", { class: "btn", href: "#/mail/routinen/" + id + "/bearbeiten" }, "Ändern"),
@@ -346,7 +346,7 @@ async function pageOutbox() {
     h("button", { class: "btn sm", onclick: bulk("draft") }, "Als Entwürfe ablegen"),
     h("button", { class: "btn sm danger", onclick: bulk("discard") }, "Verwerfen"), countLbl) : null;
   return h("div", {},
-    pageHead("Freigaben", "Erinnerungen prüfen, bevor sie rausgehen. Klick auf einen Eintrag zeigt die Mail."),
+    pageHead("Freigaben", tip("Mails prüfen, bevor sie rausgehen. Klick auf einen Eintrag zeigt die Mail.")),
     h("div", { class: "tabs", role: "tablist" }, tabs.map(([k, l]) => h("a", { href: "#/mail/freigaben?status=" + k, class: k === status ? "on" : null, role: "tab", "aria-selected": k === status ? "true" : "false" }, l))),
     h("div", { class: "card flush" }, toolbar, items.length ? h("ul", { class: "list" }, items) : emptyState(status === "pending" ? "Nichts wartet" : "Keine Einträge", status === "pending" ? "Neue Erinnerungen erscheinen hier nach dem nächsten Lauf." : "")));
 }
@@ -355,7 +355,7 @@ async function pageOutbox() {
 async function pageRuns() {
   const d = await api("GET", "/api/runs");
   scheduleRefresh(15000);
-  return h("div", {}, pageHead("Läufe", "Jeder Lauf einer Routine mit Ergebnis."),
+  return h("div", {}, pageHead("Läufe", tip("Jeder Lauf einer Routine mit Ergebnis.")),
     h("div", { class: "card flush scroll-x" }, d.runs.length ? h("table", {},
       h("thead", {}, h("tr", {}, ["Gestartet", "Routine", "Von", "Gefunden", "Übersprungen", "Freigabe", "Gesendet", "Status"].map((t) => h("th", {}, t)))),
       h("tbody", {}, d.runs.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/mail/laeufe/" + r.id; } },
@@ -378,7 +378,7 @@ async function pageRunDetail(id) {
 // ------------------------------------------------------------ Vorlagen
 async function pageTemplates() {
   const d = await api("GET", "/api/templates");
-  return h("div", {}, pageHead("Vorlagen", "Der feste Text deiner Routine-Mails. Namen, Daten und Betreffe setzt die Software ein.",
+  return h("div", {}, pageHead("Vorlagen", tip("Der feste Text deiner Routine-Mails. Namen, Daten und Betreffe setzt die Software ein."),
       can("staff") ? h("a", { class: "btn primary", href: "#/mail/vorlagen/neu" }, icon("plus"), "Neue Vorlage") : null),
     h("div", { class: "card flush" }, d.templates.length ? h("ul", { class: "list" }, d.templates.map((t) => h("li", {},
       h("div", { class: "grow" }, h("a", { href: "#/mail/vorlagen/" + t.id, class: "title" }, t.name), h("div", { class: "sub" }, "Betreff: ", t.subject || "–", " · in ", t.used_by, " Routine(n)")),
@@ -430,7 +430,7 @@ async function pageTemplateForm(id) {
   ro ? null : h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),
     h("a", { class: "btn ghost", href: "#/mail/vorlagen" }, "Abbrechen"),
     id && !t.used_by ? h("button", { type: "button", class: "btn danger", onclick: async () => { if (!(await confirmDanger("Vorlage „" + t.name + "“ löschen?", "Die Vorlage wird von keiner Routine benutzt. Das lässt sich nicht rückgängig machen.", "Vorlage löschen"))) return; await act(() => api("DELETE", "/api/templates/" + id), "Gelöscht"); location.hash = "#/mail/vorlagen"; } }, "Löschen") : null));
-  return h("div", {}, pageHead(id ? t.name : "Neue Vorlage", "Rechts siehst du die Mail mit Beispieldaten, gesetzt nach DIN 5008."),
+  return h("div", {}, pageHead(id ? t.name : "Neue Vorlage", tip("Rechts siehst du die Mail mit Beispieldaten, gesetzt nach DIN 5008.")),
     h("div", { class: "grid g2" }, h("div", { class: "card" }, form), h("div", { class: "card" }, h("h2", {}, "Vorschau"), prev)));
 }
 
@@ -455,7 +455,7 @@ async function pageContacts() {
   field("Firma", inp("company")), field("Eigene Anrede", inp("salutation", "leer = automatisch"), "überschreibt die automatische Anrede"),
   h("label", { class: "check" }, noRem, h("span", {}, "Diesem Kontakt nie Erinnerungen schicken")), err,
   h("button", { class: "btn primary", type: "submit" }, "Speichern"));
-  return h("div", {}, pageHead("Kontakte", "Optional: sorgt für die richtige Anrede („Sehr geehrte Frau Becker,“) und Ausnahmen."),
+  return h("div", {}, pageHead("Kontakte", tip("Optional: sorgt für die richtige Anrede („Sehr geehrte Frau Becker,“) und Ausnahmen.")),
     h("div", { class: "grid g3" },
       h("div", { class: "card flush scroll-x" }, d.contacts.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Name", "E-Mail", "Firma", "Anrede", ""].map((t) => h("th", {}, t)))),
         h("tbody", {}, d.contacts.map((c) => h("tr", { class: "click", onclick: () => fill(c) },

@@ -46,6 +46,15 @@ h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
 h1 svg, h2 svg, h3 svg { width: 16px; height: 16px; vertical-align: -2px; }
 p { margin: 0 0 8px; }
 .muted { color: var(--muted); }
+/* Info-Knopf: Erklärungen erst auf Klick */
+.tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0;
+  margin: 0 0 0 6px; border: 0; border-radius: 50%; background: none; color: var(--faint); cursor: pointer; vertical-align: -3px; flex: none; }
+.tip::before { content: ""; position: absolute; inset: -8px; }
+.tip svg { width: 16px; height: 16px; }
+.tip:hover, .tip[aria-expanded="true"] { color: var(--text); }
+.tip-pop { position: fixed; inset: auto; margin: 0; z-index: 1000; max-width: min(300px, calc(100vw - 32px)); padding: 10px 12px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .16); font-size: 13px; font-weight: 400; line-height: 1.5; letter-spacing: normal; text-transform: none; white-space: normal; }
 .faint { color: var(--faint); }
 .small { font-size: 13px; }
 .mono { font-family: var(--mono); }

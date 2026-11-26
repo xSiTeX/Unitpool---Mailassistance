@@ -42,8 +42,7 @@ function newChannelDialog(isPrivate, people) {
     } catch (e) { err.textContent = e.message; }
   } }, isPrivate ? "Gruppe anlegen" : "Kanal anlegen");
   const dlg = openDialog(isPrivate ? "Neue Gruppe" : "Neuer Kanal für alle", [
-    h("p", { class: "small muted" }, isPrivate ? "Nur die Mitglieder sehen die Gruppe, ihre Nachrichten und Dateien. Du bist automatisch dabei." : "Alle im Team sehen den Kanal."),
-    field("Name", name), field("Beschreibung (freiwillig)", topic), pick ? field("Mitglieder", pick) : null, err], [ok]);
+    field("Name", name, isPrivate ? "Nur die Mitglieder sehen die Gruppe, ihre Nachrichten und Dateien. Du bist automatisch dabei." : "Alle im Team sehen den Kanal."), field("Beschreibung (freiwillig)", topic), pick ? field("Mitglieder", pick) : null, err], [ok]);
   name.focus();
 }
 

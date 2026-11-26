@@ -104,7 +104,7 @@ async function pageDatabase() {
     h("div", { class: "grow" }, h("a", { class: "title", href: "#/datenbank/" + ({ kandidat: "kandidaten", auftrag: "auftraege", kunde: "kunden" }[a.entity]) + "/" + a.entity_id }, a.label || "?"),
       h("div", { class: "sub" }, a.text)), h("span", { class: "small muted", style: { whiteSpace: "nowrap" } }, fmtRel(a.created))))) : h("div", { class: "empty" }, "Noch keine Aktivität.");
   return h("div", {},
-    pageHead("Datenbank", "Kandidaten, Kunden und Suchaufträge von Unitpool.",
+    pageHead("Datenbank", tip("Kandidaten, Kunden und Suchaufträge von Unitpool."),
       can("staff") ? h("a", { class: "btn", href: "#/datenbank/auftraege/neu" }, icon("plus"), "Auftrag anlegen") : null,
       can("staff") ? h("a", { class: "btn primary", href: "#/datenbank/kandidaten/neu" }, icon("plus"), "Kandidat anlegen") : null),
     h("div", { class: "rc-search" }, h("label", { for: "rc-search", class: "smart-l" }, "Suche in der Datenbank"), search, results),
@@ -265,7 +265,7 @@ async function pageJobs() {
     h("td", { style: { fontVariantNumeric: "tabular-nums" } }, j.in_pipeline, j.hot ? h("span", { class: "small muted" }, " (" + j.hot + " beim Kunden)") : null),
     h("td", { class: "small muted" }, j.owner || ""), h("td", { class: "small muted", style: { whiteSpace: "nowrap" } }, fmtRel(j.updated))));
   return h("div", {},
-    pageHead("Aufträge", "Suchaufträge der Kunden mit Kandidaten-Pipeline.", can("staff") ? h("a", { class: "btn primary", href: "#/datenbank/auftraege/neu" }, icon("plus"), "Auftrag anlegen") : null),
+    pageHead("Aufträge", tip("Suchaufträge der Kunden mit Kandidaten-Pipeline."), can("staff") ? h("a", { class: "btn primary", href: "#/datenbank/auftraege/neu" }, icon("plus"), "Auftrag anlegen") : null),
     h("div", { class: "card flush" }, h("div", { class: "toolbar filters" }, q, status),
       d.jobs.length ? h("div", { class: "scroll-x" }, h("table", {}, h("thead", {}, h("tr", {}, ["Position", "Ort", "Status", "Pipeline", "Betreuer", "Bearbeitet"].map((x) => h("th", {}, x)))), h("tbody", {}, rows)))
         : h("div", { class: "empty" }, h("b", {}, f.q || f.status !== "offen" ? "Keine Treffer" : "Keine offenen Aufträge"), h("div", {}, "Ein Auftrag gehört immer zu einem Kunden."),
@@ -380,7 +380,7 @@ async function pageCompanies() {
     h("td", {}, h("b", {}, c.name), h("div", { class: "small muted" }, c.industry || "")), h("td", {}, c.city || ""),
     h("td", {}, statusBadge(RC.company_status, c.status, ["kunde"])), h("td", {}, c.open_jobs), h("td", {}, c.contacts), h("td", { class: "small muted" }, c.owner || "")));
   return h("div", {},
-    pageHead("Kunden", "Firmen, für die Unitpool sucht, mit Ansprechpartnern.", can("staff") ? h("a", { class: "btn primary", href: "#/datenbank/kunden/neu" }, icon("plus"), "Kunde anlegen") : null),
+    pageHead("Kunden", tip("Firmen, für die Unitpool sucht, mit Ansprechpartnern."), can("staff") ? h("a", { class: "btn primary", href: "#/datenbank/kunden/neu" }, icon("plus"), "Kunde anlegen") : null),
     h("div", { class: "card flush" }, h("div", { class: "toolbar filters" }, q, status),
       d.companies.length ? h("div", { class: "scroll-x" }, h("table", {}, h("thead", {}, h("tr", {}, ["Firma", "Ort", "Status", "Offene Aufträge", "Ansprechpartner", "Betreuer"].map((x) => h("th", {}, x)))), h("tbody", {}, rows)))
         : h("div", { class: "empty" }, h("b", {}, f.q || f.status ? "Keine Treffer" : "Noch keine Kunden"), h("div", {}, "Kunden sind die Firmen, für die gesucht wird."),

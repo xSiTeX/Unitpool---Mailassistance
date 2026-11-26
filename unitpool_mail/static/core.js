@@ -90,6 +90,7 @@ const ICONS = {
   moon: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z",
   monitor: "M3 4h18v12H3zM8 20h8M12 16v4",
   logout: "M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3",
+  info: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16v-4.5M12 8h.01",
 };
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
@@ -164,7 +165,7 @@ function mailPreview(mail) {
 
 function field(label, input, hint) {
   const err = h("span", { class: "ferr", role: "alert" });
-  const wrap = h("label", { class: "f" }, h("span", {}, label), input, hint ? h("small", {}, hint) : null, err);
+  const wrap = h("label", { class: "f" }, h("span", {}, label, hint ? tip(hint) : null), input, err);
   if (input && input.required && input.matches && input.matches("input, textarea")) {
     input.addEventListener("blur", () => { if (!input.value.trim()) { wrap.classList.add("invalid"); err.textContent = label.replace(/ \(.*\)$/, "") + " fehlt."; } });
     input.addEventListener("input", () => { wrap.classList.remove("invalid"); err.textContent = ""; });
@@ -172,4 +173,47 @@ function field(label, input, hint) {
   return wrap;
 }
 function emptyState(title, text, action) { return h("div", { class: "empty" }, h("b", {}, title), h("div", {}, text), action ? h("div", { style: { marginTop: "12px" } }, action) : null); }
-function pageHead(title, sub, ...actions) { return h("div", { class: "head" }, h("div", {}, h("h1", {}, title), sub ? h("p", {}, sub) : null), h("div", { class: "row" }, actions)); }
+// sub: Text bleibt sichtbar (z. B. Zahlen), tip("…") steckt eine Erklärung in den Info-Knopf neben dem Titel.
+function pageHead(title, sub, ...actions) {
+  const isTip = sub instanceof Node;
+  return h("div", { class: "head" }, h("div", {}, h("h1", {}, title, isTip ? sub : null), sub && !isTip ? h("p", {}, sub) : null), h("div", { class: "row" }, actions));
+}
+
+// Erklärungen liegen hinter einem kleinen Info-Knopf (Kreis mit i): Klick zeigt den Text, Klick daneben oder Esc schließt.
+// Das Fenster liegt in der obersten Ebene (Popover), damit es auch über offenen Dialogen erscheint.
+let TIP_OPEN = null;
+function closeTip() {
+  if (!TIP_OPEN) return;
+  const { btn, pop } = TIP_OPEN;
+  TIP_OPEN = null;
+  btn.setAttribute("aria-expanded", "false"); btn.removeAttribute("aria-describedby");
+  try { pop.hidePopover(); } catch (e) { /* ohne Popover-Unterstützung */ }
+  pop.remove();
+}
+function tip(...content) {
+  const b = h("button", { type: "button", class: "tip", "aria-label": "Erklärung anzeigen", "aria-expanded": "false" }, icon("info"));
+  b.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const same = TIP_OPEN && TIP_OPEN.btn === b;
+    closeTip();
+    if (same) return;
+    const pop = h("div", { class: "tip-pop", id: "tip-pop", role: "tooltip", popover: "manual" }, ...content);
+    (b.closest("dialog[open]") || document.body).append(pop);
+    try { pop.showPopover(); } catch (err) { /* älterer Browser: liegt trotzdem fest positioniert oben */ }
+    const r = b.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const left = Math.max(16, Math.min(r.left + r.width / 2 - pop.offsetWidth / 2, vw - 16 - pop.offsetWidth));
+    let top = r.bottom + 6;
+    if (top + pop.offsetHeight > vh - 8 && r.top - 6 - pop.offsetHeight > 8) top = r.top - 6 - pop.offsetHeight;
+    pop.style.left = left + "px"; pop.style.top = top + "px";
+    b.setAttribute("aria-expanded", "true"); b.setAttribute("aria-describedby", "tip-pop");
+    TIP_OPEN = { btn: b, pop };
+  });
+  return b;
+}
+document.addEventListener("click", (e) => { if (TIP_OPEN && !TIP_OPEN.pop.contains(e.target)) closeTip(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && TIP_OPEN) { const b = TIP_OPEN.btn; e.stopPropagation(); e.preventDefault(); closeTip(); b.focus(); }
+}, true);
+window.addEventListener("scroll", () => closeTip(), true);
+window.addEventListener("resize", () => closeTip());
+window.addEventListener("hashchange", () => closeTip());
