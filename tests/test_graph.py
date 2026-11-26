@@ -108,6 +108,7 @@ class GraphProviderTests(Base):
         g = FakeGraph(sent, threads)
         tpl = db.one("SELECT id FROM templates WHERE name='Erinnerung keine Antwort'")
         r = engine.save_routine({"name": "R", "template_id": tpl["id"], "mode": "review"}, self.admin)
+        r = engine.approve_routine(r["id"], self.admin)
         hits, skipped = engine.find_no_reply(r, provider=g)
         self.assertEqual([h["to"][0][1] for h in hits], ["anna@becker.de"])
         self.assertEqual({s["reason"] for s in skipped}, {"hat geantwortet", "nur interne Empfänger"})

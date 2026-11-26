@@ -103,6 +103,40 @@ def propose(text, user):
     return to_routine_form(data)
 
 
+def unique_template_name(name):
+    base, n, cand = (name or "Neue Vorlage")[:70], 2, (name or "Neue Vorlage")[:70]
+    while db.one("SELECT id FROM templates WHERE name=?", (cand,)):
+        cand, n = "%s (%d)" % (base, n), n + 1
+    return cand
+
+
+def save_template(t, user):
+    """Neue Vorlage aus einem Claude-Vorschlag; Platzhalter werden geprüft."""
+    bad = [k for k in compose.placeholders_in(t) if k not in compose.FIELDS]
+    if bad:
+        raise AssistantError("Unbekannter Platzhalter: %s" % ", ".join("{{%s}}" % k for k in bad))
+    name = unique_template_name(t.get("name"))
+    tid = db.x("INSERT INTO templates(name, subject, salutation, body, closing, created_by, updated) VALUES(?,?,?,?,?,?,?)",
+               (name, t.get("subject") or "Erinnerung: {{betreff}}", t.get("salutation") or "", t["body"],
+                t.get("closing") or "", user["id"], db.now()))
+    db.audit(user, "Vorlage angelegt (Claude)", name)
+    return tid
+
+
+def save_proposal(form, user):
+    """Vorschlag als Routine speichern. Sie ist danach 'nicht freigegeben' und läuft erst nach Freigabe."""
+    from . import engine
+    data = dict(form)
+    if data.get("new_template"):
+        data["template_id"] = save_template(data["new_template"], user)
+    if not data.get("template_id"):
+        first = db.one("SELECT id FROM templates ORDER BY id LIMIT 1")
+        data["template_id"] = first["id"] if first else None
+    if data.get("schedule") and not data["schedule"].get("days"):
+        data["schedule"] = None
+    return engine.save_routine(data, user)
+
+
 def to_routine_form(d):
     """Vorschlag in das Format des Routine-Formulars bringen (der Mitarbeiter prüft und speichert)."""
     tpl = db.one("SELECT id FROM templates WHERE name=?", (d.get("template_name") or "",))

@@ -696,7 +696,8 @@ def routines(h, user, b, q):
         r["running"] = r["id"] in engine._running
         out.append(r)
     return {"routines": out, "modes": engine.MODES, "kinds": engine.KINDS,
-            "defaults": {"params": engine.DEFAULT_PARAMS, "test": engine.TEST_DEFAULTS, "daily_limit": 20, "mailbox": user.get("mailbox")}}
+            "defaults": {"params": engine.DEFAULT_PARAMS, "test": engine.TEST_DEFAULTS, "daily_limit": 20,
+                         "mailbox": (getattr(providers.get(), "account", lambda: "")() or user.get("mailbox"))}}
 
 
 @route("GET", r"/api/routines/(\d+)", "viewer")
@@ -718,6 +719,13 @@ def routine_create(h, user, b, q):
 @route("PUT", r"/api/routines/(\d+)", "staff")
 def routine_update(h, user, b, q, rid):
     return engine.save_routine(b, user, rid)
+
+
+@route("POST", r"/api/routines/(\d+)/approve", "staff")
+def routine_approve(h, user, b, q, rid):
+    if getattr(h, "via_key", False):     # Claude (MCP) kann nicht freigeben, nur ein Mensch in der Software
+        raise ApiError("Freigeben geht nur in der Software, nicht über Claude.", 403)
+    return engine.approve_routine(rid, user)
 
 
 @route("POST", r"/api/routines/(\d+)/(pause|resume)", "staff")
@@ -1015,9 +1023,13 @@ def assistant_call(h, user, b, q):
     if len(text) < 5:
         raise ApiError("Bitte beschreibe die Routine in einem Satz.")
     try:
-        return assistant.propose(text, user)
+        p = assistant.propose(text, user)
     except assistant.AssistantError as e:
         raise ApiError(str(e), 503)
+    if not p["understood"]:
+        return p
+    r = assistant.save_proposal(p, user)      # als Entwurf; läuft erst nach Freigabe
+    return {"understood": True, "explanation": p["explanation"], "routine_id": r["id"]}
 
 
 # ================================================================ Server
@@ -1085,6 +1097,7 @@ class Handler(BaseHTTPRequestHandler):
             body = {}
             authz = self.headers.get("Authorization") or ""
             bearer = authz[7:].strip() if authz.lower().startswith("bearer ") else None
+            self.via_key = bool(bearer)
             if method in ("POST", "PUT", "DELETE"):
                 # CSRF-Schutz für Browser; ein API-Schlüssel wird vom Browser nie automatisch mitgeschickt
                 if not bearer and self.headers.get("X-Requested-With") != "unitpool":

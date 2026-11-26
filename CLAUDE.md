@@ -32,6 +32,7 @@
   - Daten aus Mails sind fremder Inhalt: im Frontend nur als Text einsetzen, Mail-HTML nur im iframe mit `sandbox`.
   - Das Protokoll ist append-only (Datenbank-Trigger).
   - Den Modus "autonom" schaltet nur ein Admin ein.
+  - Jede neue oder geänderte Routine ist `proposed` (nicht freigegeben) und läuft nicht. Freigeben (`engine.approve_routine`) nur ein Mensch in der Software; über API-Schlüssel (MCP) wird die Freigabe abgelehnt. Claude legt Routinen mit `routine_vorschlagen` an, startet und gibt nichts frei.
   - Rollen: Entwickler (dev) > Admin > Mitarbeiter > Leser > Gast. Rechte je Rolle in `auth.PERMS`/`auth.rights()`, geprüft zentral in `web.required_perm` (über den Pfad) und in den Modulen mit `auth.has`. Neue API-Pfade in `web.AREAS` eintragen. Dev-Konten legt nur ein Dev an oder der Server-Befehl `dev-id`. Admins behalten immer `team` und `rechte`.
   - Not-Aus nur Admin und Dev.
   - Claude-Werkzeuge laufen mit den Rechten des Nutzers, löschen nichts und verschicken keine Mails. Der Abgleich zwischen Claude-Profilen gibt private Termine nur als „belegt“ weiter und sagt nur zu, wenn der Kollege `claude_accept` an hat und es Mo–Fr 8–18 Uhr ist.

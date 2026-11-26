@@ -10,6 +10,9 @@ from . import auth, compose, config, db, providers
 KINDS = {"no_reply": "Erinnerung bei fehlender Antwort", "test_mail": "Testmail in festem Abstand"}
 TEST_DEFAULTS = {"every_minutes": 5, "max_mails": 12}
 MODES = {"review": "Entwurf zur Freigabe", "draft": "Entwurf in Outlook ablegen", "auto": "Autonom senden"}
+# Jede neue oder geänderte Routine ist erst "proposed" (nicht freigegeben) und läuft nie von selbst.
+# Erst ein Mensch gibt sie in der Software frei (approve_routine). Claude kann das nicht.
+STATUS_LABEL = {"proposed": "nicht freigegeben", "active": "aktiv", "paused": "pausiert"}
 DEFAULT_PARAMS = {"days": 21, "max_age_days": 60, "only_domains": [], "exclude_domains": [],
                   "exclude_emails": [], "subject_contains": "", "subject_excludes": ""}
 OPEN = ("pending", "approved")          # Outbox-Einträge, die noch warten
@@ -107,6 +110,11 @@ def schedule_label(s):
     return "%s um %s Uhr" % (d, s["time"])
 
 
+# Bei privaten Postfächern ist die eigene Domain nicht "intern": Bekannte bei outlook.de sind Fremde.
+FREEMAIL = {"outlook.de", "outlook.com", "hotmail.de", "hotmail.com", "live.de", "live.com", "msn.com", "gmail.com",
+            "googlemail.com", "gmx.de", "gmx.net", "web.de", "t-online.de", "yahoo.de", "yahoo.com", "icloud.com"}
+
+
 def domain(email):
     return (email or "").rsplit("@", 1)[-1].lower()
 
@@ -126,8 +134,36 @@ def routine_row(r):
         r["schedule_label"] = "alle %d Min., Stopp nach %d Mails" % (r["params"].get("every_minutes", 5),
                                                                     r["params"].get("max_mails", 12))
     r["mode_label"] = MODES.get(r["mode"], r["mode"])
+    r["status_label"] = STATUS_LABEL.get(r["status"], r["status"])
+    r["summary"] = describe(r)
     r["kind_label"] = KINDS.get(r["kind"], r["kind"])
     return r
+
+
+def describe(r):
+    """Die Routine in einem Absatz normalem Deutsch, für Freigabe und Claude."""
+    p = r.get("params") or {}
+    if r.get("kind") == "test_mail":
+        return "Schickt alle %d Minuten eine Testmail an die Testadresse, höchstens %d." % (
+            p.get("every_minutes", 5), p.get("max_mails", 12))
+    extra = []
+    if p.get("only_domains"):
+        extra.append("nur an " + ", ".join(p["only_domains"]))
+    if p.get("subject_contains"):
+        extra.append("nur wenn der Betreff „%s“ enthält" % p["subject_contains"])
+    if p.get("subject_excludes"):
+        extra.append("nicht bei Betreff mit „%s“" % p["subject_excludes"])
+    if p.get("exclude_domains") or p.get("exclude_emails"):
+        extra.append("ohne " + ", ".join((p.get("exclude_domains") or []) + (p.get("exclude_emails") or [])))
+    t = db.one("SELECT name FROM templates WHERE id=?", (r.get("template_id"),))
+    text = "Erinnert alle, die seit %d Tagen nicht auf eine gesendete Mail geantwortet haben%s." % (
+        p.get("days", 21), " (" + "; ".join(extra) + ")" if extra else "")
+    text += " Text: Vorlage „%s“." % (t["name"] if t else "?")
+    text += " Läuft %s." % (schedule_label(r["schedule"]) if r.get("schedule") else "nur, wenn jemand sie startet")
+    text += {"review": " Jede Mail wartet auf Freigabe, bevor sie rausgeht.",
+             "draft": " Mails landen als Entwurf im Postfach, abgeschickt wird von Hand.",
+             "auto": " Mails gehen ohne Freigabe raus, höchstens %s am Tag." % r.get("daily_limit", 20)}.get(r.get("mode"), "")
+    return text
 
 
 def get_routine(rid):
@@ -165,10 +201,12 @@ def save_routine(data, user, rid=None):
     except (TypeError, ValueError):
         raise RoutineError("Tageslimit muss eine Zahl sein.")
     mailbox = (data.get("mailbox") or user.get("mailbox") or user["email"]).strip().lower()
-    if not auth.is_admin(user) and mailbox != (user.get("mailbox") or user["email"]).lower():
+    account = getattr(providers.get(), "account", None)
+    if account and account():     # persönliches Outlook: es gibt nur das angemeldete Postfach
+        mailbox = account().lower()
+    elif not auth.is_admin(user) and mailbox != (user.get("mailbox") or user["email"]).lower():
         raise RoutineError("Mitarbeiter können nur ihr eigenes Postfach verwenden.")
-    nr = db.now() if kind == "test_mail" else next_run(sched)    # Testmail: erste Mail beim nächsten Takt
-    approved = user["id"] if mode == "auto" else None
+    approved = None     # Freigabe kommt immer extra (approve_routine)
     if rid:
         old = get_routine(rid)
         if not old:
@@ -176,16 +214,35 @@ def save_routine(data, user, rid=None):
         if not auth.is_admin(user) and old["created_by"] != user["id"]:
             raise RoutineError("Nur eigene Routinen können geändert werden.")
         db.x("UPDATE routines SET name=?, kind=?, params=?, template_id=?, mode=?, schedule=?, daily_limit=?, "
-             "mailbox=?, approved_by=?, updated=?, next_run=? WHERE id=?",
+             "mailbox=?, approved_by=?, updated=?, next_run=NULL, status='proposed' WHERE id=?",
              (name, kind, json.dumps(params), tpl["id"], mode, json.dumps(sched) if sched else None, limit,
-              mailbox, approved, db.now(), nr if old["status"] == "active" else None, rid))
-        db.audit(user, "Routine geändert", "%s (%s)" % (name, MODES[mode]))
+              mailbox, approved, db.now(), rid))
+        db.audit(user, "Routine geändert, wartet auf Freigabe", "%s (%s)" % (name, MODES[mode]))
     else:
         rid = db.x("INSERT INTO routines(name, kind, params, template_id, mode, schedule, daily_limit, status, "
                    "mailbox, created_by, approved_by, created, updated, next_run) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (name, kind, json.dumps(params), tpl["id"], mode, json.dumps(sched) if sched else None, limit,
-                    "active", mailbox, user["id"], approved, db.now(), db.now(), nr))
-        db.audit(user, "Routine angelegt", "%s (%s, %s)" % (name, MODES[mode], schedule_label(sched)))
+                    "proposed", mailbox, user["id"], approved, db.now(), db.now(), None))
+        db.audit(user, "Routine angelegt, wartet auf Freigabe", "%s (%s, %s)" % (name, MODES[mode], schedule_label(sched)))
+    return get_routine(rid)
+
+
+def approve_routine(rid, user):
+    """Ein Mensch gibt die Routine frei; erst dann läuft sie nach Zeitplan."""
+    r = get_routine(rid)
+    if not r or r["status"] == "deleted":
+        raise RoutineError("Routine nicht gefunden.")
+    if r["status"] != "proposed":
+        raise RoutineError("Diese Routine ist schon freigegeben.")
+    if not auth.has(user, "mail.bearbeiten"):
+        raise RoutineError("Freigeben darf nur, wer Mail-Routinen bearbeiten darf.")
+    if not auth.is_admin(user) and r["created_by"] != user["id"]:
+        raise RoutineError("Nur eigene Routinen freigeben (oder ein Admin).")
+    if r["mode"] == "auto" and not auth.is_admin(user):
+        raise RoutineError("Autonom sendende Routinen gibt nur ein Admin frei.")
+    first = db.now() if r["kind"] == "test_mail" else plan_next(r)     # Testmail: erste Mail beim nächsten Takt
+    db.x("UPDATE routines SET status='active', approved_by=?, next_run=? WHERE id=?", (user["id"], first, rid))
+    db.audit(user, "Routine freigegeben", "%s (%s, %s)" % (r["name"], r["mode_label"], r["schedule_label"]))
     return get_routine(rid)
 
 
@@ -193,6 +250,8 @@ def set_status(rid, status, user):
     r = get_routine(rid)
     if not r:
         raise RoutineError("Routine nicht gefunden.")
+    if r["status"] == "proposed":
+        raise RoutineError("Diese Routine ist noch nicht freigegeben.")
     if not auth.is_admin(user) and r["created_by"] != user["id"]:
         raise RoutineError("Nur eigene Routinen.")
     if status == "active" and r["kind"] == "test_mail":   # Fortsetzen startet den Test neu (Zähler ab jetzt)
@@ -223,7 +282,8 @@ def find_no_reply(routine, now=None, provider=None):
     now = now or time.time()
     prm = routine["params"]
     mailbox = routine["mailbox"]
-    internal = set(norm_list(db.setting("internal_domains"))) | {domain(mailbox)}
+    own = domain(mailbox)
+    internal = set(norm_list(db.setting("internal_domains"))) | ({own} if own not in FREEMAIL else set())
     blocked_contacts = {r["email"].lower() for r in db.q("SELECT email FROM contacts WHERE no_reminders=1")}
     sent = p.sent(mailbox, int(now - prm["max_age_days"] * 86400), int(now - prm["days"] * 86400))
     latest = {}
@@ -318,6 +378,9 @@ def preview(routine, provider=None):
 
 
 def run_routine(rid, started_by="Zeitplan", user=None, provider=None, now=None):
+    r = db.one("SELECT status FROM routines WHERE id=?", (rid,))
+    if r and r["status"] == "proposed":
+        raise RoutineError("Diese Routine ist noch nicht freigegeben.")
     with _run_lock:
         if rid in _running:
             raise RoutineError("Die Routine läuft gerade schon.")

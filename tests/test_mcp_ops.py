@@ -53,12 +53,21 @@ class McpTests(Base):
         text, err = self.tool("routine_vorschau_neu", vorlage="Erinnerung keine Antwort")
         self.assertFalse(err, text)
         self.assertIn("4 Treffer", text)
-        text, err = self.tool("routine_anlegen", name="Claude-Routine", vorlage="Erinnerung keine Antwort", wochentage=[0], uhrzeit="09:00")
+        text, err = self.tool("routine_vorschlagen", name="Claude-Routine", vorlage="Erinnerung keine Antwort", wochentage=["Mo"], uhrzeit="09:00")
         self.assertFalse(err, text)
+        self.assertIn("NICHT freigegeben", text)
+        self.assertIn("4 Treffer", text)
         rid = int(text.split("#")[1].split(" ")[0])
+        self.assertEqual(engine.get_routine(rid)["status"], "proposed")
+        self.assertIn("nicht freigegeben", self.tool("routine_starten", routine_id=rid)[0])   # Claude startet nichts
+        self.assertIn("nicht freigegeben", self.tool("routine_aktiv", routine_id=rid, aktiv=True)[0])
+        with self.assertRaises(mcp_server.ApiError) as cm:                                     # und gibt nicht frei
+            mcp_server.call("POST", "/api/routines/%d/approve" % rid)
+        self.assertIn("403", str(cm.exception))
         text, _ = self.tool("routine_aendern", routine_id=rid, tageslimit=3)
-        self.assertIn("gespeichert", text)
+        self.assertIn("neu freigegeben", text)
         self.assertEqual(engine.get_routine(rid)["daily_limit"], 3)
+        engine.approve_routine(rid, self.admin)                                               # der Mensch in der Software
         text, _ = self.tool("routine_starten", routine_id=rid)
         self.assertIn("3 zur Freigabe", text)
         ids = [o["id"] for o in db.q("SELECT id FROM outbox WHERE status='pending'")]
@@ -78,9 +87,9 @@ class McpTests(Base):
         k = auth.create_api_key(viewer, "Leser-Claude")
         mcp_server.KEY = k["key"]
         self.assertFalse(self.tool("uebersicht")[1])
-        text, err = self.tool("routine_anlegen", name="x", vorlage="Erinnerung keine Antwort")
-        self.assertTrue(err)
-        self.assertIn("403", text)
+        text, err = self.tool("routine_vorschlagen", name="x", vorlage="Erinnerung keine Antwort")
+        self.assertIn("keine Berechtigung", text)
+        self.assertFalse(db.q("SELECT id FROM routines"))
         auth.revoke_api_key(viewer, k["id"])
         text, err = self.tool("uebersicht")
         self.assertTrue(err)
@@ -111,6 +120,7 @@ class OpsTests(Base):
     def test_digest(self):
         tpl = db.one("SELECT id FROM templates LIMIT 1")
         r = engine.save_routine({"name": "R", "template_id": tpl["id"], "mode": "review"}, self.admin)
+        engine.approve_routine(r["id"], self.admin)
         engine.run_routine(r["id"], "Test")
         morning = int(datetime.now().replace(hour=8, minute=0).timestamp())
         self.assertIsNone(engine.daily_digest(morning))          # keine Adresse = aus

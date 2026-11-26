@@ -31,8 +31,9 @@ class TestMailRoutine(Base):
     def make(self, **params):
         p = {"every_minutes": 5, "max_mails": 3}
         p.update(params)
-        return engine.save_routine({"name": "Testlauf", "kind": "test_mail", "template_id": self.tpl,
-                                    "mode": "review", "params": p}, self.admin)
+        r = engine.save_routine({"name": "Testlauf", "kind": "test_mail", "template_id": self.tpl,
+                                 "mode": "review", "params": p}, self.admin)
+        return engine.approve_routine(r["id"], self.admin)
 
     def test_rules_on_save(self):
         r = self.make()
@@ -146,6 +147,26 @@ class OutlookTests(unittest.TestCase):
             self.assertEqual(json.load(f)["refresh_token"], "RT2")  # Microsoft dreht das Token
         self.assertTrue(p.calls[-1][1].endswith("/me/sendMail"), p.calls[-1])
         self.assertEqual(p._base("egal@x.de"), "/me")
+
+    def test_graph_urls_have_no_raw_spaces(self):
+        """urllib lehnt Leerzeichen in URLs ab; das traf früher die Sortierung der gesendeten Mails."""
+        self.write({"refresh_token": "RT1", "account": "amir@outlook.de"})
+        p = FakeOutlook(self.path, [(200, {"access_token": "AT", "expires_in": 3600})])
+        p.sent("amir@outlook.de", 1_790_000_000, 1_795_000_000)
+        p.thread("amir@outlook.de", "conv 'x'")
+        urls = [c[1] for c in p.calls if c[0] == "GET"]
+        self.assertEqual(len(urls), 2)
+        for u in urls:
+            self.assertNotIn(" ", u)
+
+    def test_own_account_and_freemail(self):
+        self.write({"refresh_token": "RT1", "account": "amir@outlook.de"})
+        p = FakeOutlook(self.path, [])
+        m = p._msg({"id": "1", "conversationId": "c", "from": {"emailAddress": {"address": "Amir@outlook.de"}},
+                    "toRecipients": [], "subject": "x", "sentDateTime": "2026-11-01T10:00:00Z"}, "egal@unitpool.test")
+        self.assertEqual(m["direction"], "out")                               # gesendet vom angemeldeten Konto
+        from unitpool_mail import engine
+        self.assertIn("outlook.de", engine.FREEMAIL)                          # Bekannte bei outlook.de sind nicht intern
 
     def test_errors_are_clear(self):
         p = FakeOutlook(self.path, [])

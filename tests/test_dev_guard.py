@@ -16,7 +16,8 @@ from test_core import WebTests  # noqa: E402
 # Jedes neue Claude-Werkzeug muss hier bewusst eingetragen werden.
 AGENT_TOOLS = {"team", "kalender_anzeigen", "termin_aus_satz", "termin_anlegen", "termin_aendern", "freie_zeit_finden",
                "abgleich_mit_kollege", "chat_nachricht", "kandidaten_suchen", "kandidat_anzeigen", "kandidat_anlegen",
-               "auftraege_anzeigen", "passende_kandidaten", "kandidat_phase_setzen", "recruiting_notiz", "mail_lagebild"}
+               "auftraege_anzeigen", "passende_kandidaten", "kandidat_phase_setzen", "recruiting_notiz", "mail_lagebild",
+               "routine_vorschlagen", "routinen_anzeigen"}
 FORBIDDEN_WORDS = ("code", "datei_schreiben", "design", "css", "static", "deploy", "shell", "befehl", "update_software")
 
 

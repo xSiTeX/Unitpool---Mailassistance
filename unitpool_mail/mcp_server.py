@@ -27,8 +27,9 @@ KEY = os.environ.get("UNITPOOL_API_KEY", "")
 INSTRUCTIONS = """Unitpool-Mailassistant: Routine-Mails der Firma Unitpool (Erinnerungen, wenn Kunden nicht antworten).
 Du bist der Operator. Arbeitsweise:
 1. Überblick mit `uebersicht`. Routinen findet ein festes Skript; du legst sie an, prüfst und steuerst sie.
-2. Neue Routine: erst `vorlagen_liste`, dann `routine_vorschau_neu` mit den gewünschten Regeln zeigen,
-   und erst nach Zustimmung des Nutzers `routine_anlegen`. Modus "review" (Freigabe) ist Standard.
+2. Neue Routine: Beschreibt der Nutzer, was passieren soll, leg sie mit `routine_vorschlagen` an (eigener Text wörtlich als
+   mailtext). Jede neue oder geänderte Routine ist "nicht freigegeben" und läuft nicht: Der Nutzer gibt sie in der Software
+   unter Mail → Routinen frei. Du kannst nicht freigeben. Modus "review" (jede Mail wartet auf Freigabe) ist Standard.
 3. Versand: `freigabe_entscheiden` mit aktion "send" nur, wenn der Nutzer diese Mails ausdrücklich freigegeben hat
    (bestaetigt=true). Zeig vorher Empfänger und Betreff.
 4. Bei Problemen sofort `not_aus` mit an=true anbieten (nur Admins und Entwickler).
@@ -132,7 +133,8 @@ def t_preview(a):
 
 def t_create(a):
     r = call("POST", "/api/routines", routine_body(a))
-    return "Routine #%d „%s“ angelegt (%s, %s)." % (r["id"], r["name"], r["mode_label"], r["schedule_label"])
+    return "Routine #%d „%s“ angelegt, nicht freigegeben. Freigabe in der Software unter Mail → Routinen.\n%s" % (
+        r["id"], r["name"], r["summary"])
 
 
 def t_update(a):
@@ -150,7 +152,7 @@ def t_update(a):
     }
     merged.update({k: v for k, v in a.items() if k != "routine_id" and v is not None})
     r = call("PUT", "/api/routines/%d" % rid, routine_body(merged))
-    return "Routine #%d gespeichert (%s, %s)." % (r["id"], r["mode_label"], r["schedule_label"])
+    return "Routine #%d gespeichert. Sie muss in der Software neu freigegeben werden.\n%s" % (r["id"], r["summary"])
 
 
 def t_run(a):
@@ -260,7 +262,6 @@ TOOLS = [
     ("routine_vorschau_neu", "Trockenlauf für eine noch nicht gespeicherte Routine: wen würde sie treffen, wie sieht die erste Mail aus. Legt nichts an.",
      RULES, ["vorlage"], t_preview_new, RO),
     ("routine_vorschau", "Trockenlauf einer bestehenden Routine. Legt nichts an.", {"routine_id": I}, ["routine_id"], t_preview, RO),
-    ("routine_anlegen", "Neue Erinnerungs-Routine speichern (erst nach Zustimmung des Nutzers).", RULES, ["name", "vorlage"], t_create, {}),
     ("routine_aendern", "Bestehende Routine ändern; nur angegebene Felder werden ersetzt.", dict(RULES, routine_id=I), ["routine_id"], t_update, {}),
     ("routine_starten", "Routine sofort ausführen (erzeugt Freigaben oder sendet im Modus auto).", {"routine_id": I}, ["routine_id"], t_run, {"destructiveHint": False}),
     ("routine_aktiv", "Routine pausieren (aktiv=false) oder fortsetzen (aktiv=true).", {"routine_id": I, "aktiv": B}, ["routine_id", "aktiv"], t_state, {}),

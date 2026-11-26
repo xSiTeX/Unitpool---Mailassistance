@@ -207,7 +207,7 @@ class GraphProvider:
 
     def sent(self, mailbox, since, until):
         flt = urllib.parse.quote("sentDateTime ge %s and sentDateTime le %s" % (iso(since), iso(until)))
-        path = (self._base(mailbox) + "/mailFolders('sentitems')/messages?$filter=%s&$top=100&$orderby=sentDateTime desc"
+        path = (self._base(mailbox) + "/mailFolders('sentitems')/messages?$filter=%s&$top=100&$orderby=sentDateTime%%20desc"
                 "&$select=id,conversationId,subject,toRecipients,sentDateTime,from" % flt)
         return [self._msg(m, mailbox) for m in self._pages(path)]
 
@@ -369,6 +369,10 @@ class OutlookProvider(GraphProvider):
 
     def account(self):
         return self._load().get("account", "")
+
+    def _msg(self, m, mailbox):
+        # Es gibt nur ein Postfach: das angemeldete Konto. Danach richtet sich, was gesendet und was empfangen ist.
+        return super()._msg(m, self.account() or mailbox)
 
     def check(self):
         try:

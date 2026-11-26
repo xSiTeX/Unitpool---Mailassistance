@@ -81,6 +81,7 @@ const ICONS = {
   lock: "M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4",
   clip: "M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8",
   download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  check: "M20 6 9 17l-5-5",
   x: "M18 6 6 18M6 6l12 12",
   chevl: "M15 18l-6-6 6-6",
   chevr: "M9 18l6-6-6-6",
@@ -142,6 +143,7 @@ const OUT_STATUS = { pending: ["wartet", "warn"], sent: ["gesendet", "ok"], draf
 function badge(map, key) { const [t, c] = map[key] || [key, ""]; return h("span", { class: "badge " + c }, h("span", { class: "dot" }), t); }
 function routineBadge(r) {
   if (r.running) return h("span", { class: "badge acc pulse" }, h("span", { class: "dot" }), "läuft gerade");
+  if (r.status === "proposed") return h("span", { class: "badge warn" }, "nicht freigegeben");
   if (r.status === "paused") return h("span", { class: "badge" }, "pausiert");
   return h("span", { class: "badge ok" }, h("span", { class: "dot" }), "aktiv");
 }

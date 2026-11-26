@@ -30,7 +30,9 @@ class Base(unittest.TestCase):
         tpl = db.one("SELECT id FROM templates WHERE name='Erinnerung keine Antwort'")
         data = {"name": "Test", "template_id": tpl["id"], "mode": "review", "params": {"days": 21, "max_age_days": 60}}
         data.update(kw)
-        return engine.save_routine(data, self.admin)
+        r = engine.save_routine(data, self.admin)
+        self.assertEqual((r["status"], r["next_run"]), ("proposed", None))   # läuft erst nach Freigabe
+        return engine.approve_routine(r["id"], self.admin)
 
 
 class AuthTests(Base):
@@ -218,9 +220,14 @@ class WebTests(Base):
         tpl = self.call("GET", "/api/templates")[1]["templates"][0]
         code, rt = self.call("POST", "/api/routines", {"name": "R1", "template_id": tpl["id"], "mode": "review",
                                                        "schedule": {"days": [0], "time": "09:00"}})
-        self.assertEqual(code, 200, rt)
+        self.assertEqual((code, rt["status"]), (200, "proposed"), rt)
         code, pv = self.call("POST", "/api/routines/%d/preview" % rt["id"])
         self.assertEqual(len(pv["hits"]), 4)
+        self.assertEqual(self.call("POST", "/api/routines/%d/run" % rt["id"])[0], 400)      # nicht freigegeben
+        self.assertEqual(self.call("POST", "/api/routines/%d/resume" % rt["id"])[0], 400)   # Fortsetzen ist keine Freigabe
+        code, ok = self.call("POST", "/api/routines/%d/approve" % rt["id"])
+        self.assertEqual((code, ok["status"]), (200, "active"), ok)
+        self.assertEqual(self.call("POST", "/api/routines/%d/approve" % rt["id"])[0], 400)  # nur einmal
         code, run = self.call("POST", "/api/routines/%d/run" % rt["id"])
         self.assertEqual(run["run"]["queued"], 4)
         items = self.call("GET", "/api/outbox?status=pending")[1]["items"]

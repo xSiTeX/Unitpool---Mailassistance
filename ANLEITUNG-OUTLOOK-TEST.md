@@ -38,21 +38,18 @@ Es erscheint ein Code und die Adresse `https://www.microsoft.com/link`. Dort den
 - Zugriff wieder entziehen: account.microsoft.com → **Datenschutz** → **Apps und Dienste** → App entfernen, und die Datei löschen.
 - Nutzt du einen eigenen Datenordner (`UNITPOOL_DATA`), muss er beim Anmelden und beim Server-Start derselbe sein.
 
-## 4. Testmail-Routine anlegen
+## 4. Routine erstellen und freigeben
 
 1. Server starten (`python -m unitpool_mail`). Oben in der Konsole muss stehen: `Mail: Outlook.com (persönliches Postfach, Test)`.
-2. **Verwaltung → Einstellungen:** Testadresse eintragen (deine zweite Adresse). Testmodus anlassen.
-3. **Mail → Routinen → Neue Routine**, Art **Testmail**.
-   - Postfach: deine Outlook-Adresse.
-   - Alle 5 Minuten, Stopp nach 12 Mails (1 Stunde).
-   - **Vorschau der Testmail** zeigt die Mail, bevor etwas rausgeht.
-4. Speichern. Die erste Mail geht innerhalb von 20 Sekunden raus, danach alle 5 Minuten. Nach 12 Mails pausiert die Routine von selbst. **Fortsetzen** startet einen neuen Durchgang.
+2. Routine beschreiben, auf einem von drei Wegen:
+   - in der Software unter **Mail → Routinen** im Feld **Mit Claude erstellen**,
+   - im **Claude-Chat** der Software,
+   - in Claude Code oder Claude Desktop über den MCP-Server `unitpool` (Werkzeug `routine_vorschlagen`).
+   Oder von Hand mit **Neue Routine**.
+3. Die Routine ist danach **nicht freigegeben** und läuft nicht. Ihre Seite zeigt in einem Absatz, was sie tut, dazu die Vorschau mit echten Treffern aus deinem Postfach.
+4. **Freigeben** startet sie. Claude kann nicht freigeben, das macht immer ein Mensch in der Software. Jede spätere Änderung braucht eine neue Freigabe.
 
-**Was geschützt ist:**
-- Testmails gehen **nur** an die Testadresse, egal was in der Vorlage steht.
-- Der **Not-Aus** stoppt sie sofort.
-- Das Tageslimit gilt auch hier.
-- Schneller als alle 5 Minuten geht nicht. Microsoft sperrt private Konten, die zu viele gleiche Mails schicken.
+Solange der Testmodus an ist, gehen Erinnerungen an die Testadresse aus den Einstellungen, nicht an die echten Empfänger.
 
 ## Fehler
 
