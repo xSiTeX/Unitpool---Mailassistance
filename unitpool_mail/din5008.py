@@ -489,7 +489,8 @@ def render_plain(blocks):
         elif b[0] == "img":
             out.append("[%s]" % b[2])
         elif b[0] == "sig" and b[1]:
-            out.append("-- \n" + "\n".join(b[1]))
+            has_dash = b[1][0].strip() in ("--", "-- ")   # Signatur bringt die Trennlinie schon mit
+            out.append(("" if has_dash else "-- \n") + "\n".join(b[1]))
     return "\n\n".join(x for x in out if x) + "\n"
 
 

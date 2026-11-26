@@ -80,6 +80,7 @@ class MehdiTests(Base):
         self.assertIn("11pt", m["html"])
         self.assertIn('href="tel:+492110000000"', m["html"])
         self.assertNotIn("Freundliche Grüße", m["plain"])      # Gruß steht in seiner Signatur
+        self.assertNotIn("-- \n--", m["plain"])                # Trennlinie nur einmal
 
     # ---------------------------------------------------------------- Teil A
     def test_a_interview_wish_on_interview_day(self):
