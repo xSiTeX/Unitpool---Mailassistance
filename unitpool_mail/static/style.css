@@ -546,3 +546,10 @@ input[type=checkbox], input[type=radio] { accent-color: var(--primary); width: 1
 .head .row select, .list .stage-select { width: auto; max-width: 280px; height: 32px; }
 td { overflow-wrap: break-word; }
 @media (max-width: 760px) { .scroll-x > table { min-width: 680px; } }
+
+/* ---------- Rechte-Tabelle */
+.rights th, .rights td { white-space: nowrap; }
+.rights td:first-child { white-space: normal; }
+.rights .rc-cell { text-align: center; width: 110px; }
+.rights tr.grp td { background: var(--subtle); font-size: 12px; font-weight: 600; color: var(--muted); padding-top: 8px; padding-bottom: 8px; }
+.rights input:disabled { opacity: .55; }

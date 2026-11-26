@@ -15,7 +15,7 @@ Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Z
 
 Dazu kommt die **Verwaltung** mit Team und Zugangs-IDs, Protokoll und Einstellungen.
 
-Version 0.10: Recruiting-Datenbank. Vorher 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
+Version 0.11: Rollen mit einstellbaren Rechten (Admin, Mitarbeiter, Leser, Gast; Dev über allem). Vorher 0.10: Recruiting-Datenbank. Vorher 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
 
 Dateien aus dem Chat liegen im Datenordner unter `files/` mit Zufallsnamen. Heruntergeladen werden sie immer als Anhang, nur Bilder (PNG, JPEG, GIF, WebP) zeigt der Browser direkt an. Wer den Chat nicht sieht, bekommt auch die Datei nicht.
 
@@ -73,13 +73,16 @@ Rollen:
 
 Geheimnisse stehen nur in diesen Variablen, nie in der Datenbank und nie im Repo.
 
-## Rollen und Zugänge
+## Rollen, Zugänge und Rechte
 
-- **Entwickler (Dev):** alles, was ein Admin darf, plus Entwickler-Konten verwalten. Eine Dev-ID entsteht nur auf dem Server:
-  `python -m unitpool_mail dev-id "Name" email@firma.de` (gibt die ID einmal aus; mit `--datei pfad` statt Ausgabe in eine Datei).
-- **Admin:** Team, Zugangs-IDs, Einstellungen, Not-Aus.
-- **Mitarbeiter:** Routinen, Freigaben, Chat, Kalender.
-- **Leser:** nur ansehen und chatten.
+- **Entwickler (Dev):** darf immer alles und verwaltet auch die Rechte der Admin-Rolle. Eine Dev-ID entsteht nur auf dem Server:
+  `python -m unitpool_mail dev-id "Amir" email@firma.de` (gibt die ID einmal aus; mit `--datei pfad` statt Ausgabe in eine Datei).
+- **Admin:** wird bei der Einrichtung angelegt und verteilt unter Verwaltung → Team die Zugangs-IDs an alle anderen.
+- **Mitarbeiter, Leser, Gast:** was diese Rollen dürfen, stellen Admin und Dev unter **Verwaltung → Rechte** ein, getrennt nach
+  Mail-Assistant, Chat, Kalender, Datenbank (ansehen, bearbeiten, Auskunft, löschen), Claude, Protokoll, Not-Aus, Einstellungen, Team und Rechte.
+  Standard: Mitarbeiter arbeiten überall mit, Leser sehen nur, Gäste sehen nur Chat und Kalender.
+- Admins behalten immer „Team verwalten“ und „Rechte verwalten“, damit sich niemand aussperrt. Jede Änderung steht im Protokoll.
+- Der Server prüft jedes Recht bei jedem Aufruf, auch für Claude und den MCP-Zugang, nicht nur die Oberfläche.
 
 ## Kalender, Erinnerungen und Claude
 

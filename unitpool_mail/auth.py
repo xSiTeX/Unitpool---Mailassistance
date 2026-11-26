@@ -6,9 +6,92 @@ import time
 
 from . import config, db
 
-ROLES = ("dev", "admin", "staff", "viewer")
-ROLE_LABEL = {"dev": "Entwickler", "admin": "Admin", "staff": "Mitarbeiter", "viewer": "Leser"}
-RANK = {"viewer": 0, "staff": 1, "admin": 2, "dev": 3}
+ROLES = ("dev", "admin", "staff", "viewer", "gast")
+ROLE_LABEL = {"dev": "Entwickler", "admin": "Admin", "staff": "Mitarbeiter", "viewer": "Leser", "gast": "Gast"}
+RANK = {"gast": 0, "viewer": 1, "staff": 2, "admin": 3, "dev": 4}
+
+# Rechte je Rolle. Admin und Dev verwalten sie unter Verwaltung → Rechte; Devs haben immer alles,
+# Admins behalten immer "team" und "rechte" (damit sich niemand aussperrt), nur ein Dev ändert die Admin-Rolle.
+PERMS = [
+    ("mail", "Mail-Assistant", "Mail-Assistant ansehen"),
+    ("mail.bearbeiten", "Mail-Assistant", "Routinen und Vorlagen bearbeiten, Freigaben senden"),
+    ("chat", "Chat", "Chat nutzen (Kanäle, Gruppen, Dateien)"),
+    ("chat.kanaele", "Chat", "Kanäle für alle anlegen"),
+    ("kalender", "Kalender", "Kalender ansehen"),
+    ("kalender.bearbeiten", "Kalender", "Termine anlegen und ändern"),
+    ("datenbank", "Datenbank", "Kandidaten, Kunden und Aufträge ansehen"),
+    ("datenbank.bearbeiten", "Datenbank", "Anlegen und ändern, Pipeline, Notizen, Dokumente"),
+    ("datenbank.export", "Datenbank", "Datenschutz-Auskunft exportieren"),
+    ("datenbank.loeschen", "Datenbank", "Kandidaten, Aufträge und Kunden endgültig löschen"),
+    ("claude", "Claude", "Claude nutzen (Chat, Claude-Zugang, Absprachen)"),
+    ("protokoll", "Verwaltung", "Protokoll ansehen"),
+    ("notaus", "Verwaltung", "Not-Aus auslösen und lösen"),
+    ("einstellungen", "Verwaltung", "Einstellungen der Software ändern"),
+    ("team", "Verwaltung", "Team und Zugangs-IDs verwalten"),
+    ("rechte", "Verwaltung", "Rechte der Rollen verwalten"),
+]
+PERM_KEYS = [p[0] for p in PERMS]
+ADMIN_FIXED = {"team", "rechte"}
+DEFAULT_RIGHTS = {
+    "admin": set(PERM_KEYS),
+    "staff": {"mail", "mail.bearbeiten", "chat", "chat.kanaele", "kalender", "kalender.bearbeiten", "datenbank",
+              "datenbank.bearbeiten", "datenbank.export", "claude", "protokoll"},
+    "viewer": {"mail", "chat", "kalender", "datenbank", "claude", "protokoll"},
+    "gast": {"chat", "kalender"},
+}
+EDITABLE_BY = {"dev": ("admin", "staff", "viewer", "gast"), "admin": ("staff", "viewer", "gast")}
+
+
+def rights():
+    """Aktuelle Rechte je Rolle (gespeicherte Einstellung, sonst Standard)."""
+    import json
+    out = {r: set(v) for r, v in DEFAULT_RIGHTS.items()}
+    try:
+        saved = json.loads(db.setting("rights") or "{}")
+    except ValueError:
+        saved = {}
+    for role, perms in saved.items():
+        if role in out and isinstance(perms, list):
+            out[role] = {p for p in perms if p in PERM_KEYS}
+    out["admin"] |= ADMIN_FIXED
+    out["dev"] = set(PERM_KEYS)
+    return out
+
+
+def has(u, perm):
+    if not u:
+        return False
+    if u.get("role") == "dev":
+        return True
+    return perm in rights().get(u.get("role"), set())
+
+
+def perms_of(u):
+    return sorted(rights().get(u["role"], set())) if u else []
+
+
+def set_rights(user, data):
+    import json
+    allowed = EDITABLE_BY.get(user["role"])
+    if not allowed:
+        raise AuthError("Rechte verwalten nur Admins und Entwickler.")
+    cur = rights()
+    changed = []
+    for role, perms in (data or {}).items():
+        if role not in ROLES or role == "dev":
+            continue
+        if role not in allowed:
+            raise AuthError("Die Rechte der Rolle %s ändert nur ein Entwickler." % ROLE_LABEL[role])
+        new = {p for p in perms if p in PERM_KEYS}
+        if role == "admin":
+            new |= ADMIN_FIXED
+        if new != cur[role]:
+            changed.append("%s: %s" % (ROLE_LABEL[role], ", ".join(sorted(new)) or "nichts"))
+            cur[role] = new
+    db.set_setting("rights", json.dumps({r: sorted(v) for r, v in cur.items() if r != "dev"}))
+    for c in changed:
+        db.audit(user, "Rechte geändert", c)
+    return rights()
 
 
 def is_admin(u):

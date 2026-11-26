@@ -42,10 +42,46 @@ def route(method, pattern, role=None):
 RANK = auth.RANK
 
 
-def need(user, role):
+# Welche Rechte ein Aufruf braucht, ergibt sich aus Bereich (Pfad) und Art (Lesen, Schreiben, Löschen).
+AREAS = [("/api/rc/", "datenbank"), ("/api/calendar", "kalender"), ("/api/chat", "chat"), ("/api/files/", "chat"),
+         ("/api/team", "team"), ("/api/members", "team"), ("/api/users/", "team"), ("/api/invites", "team"),
+         ("/api/rights", "rechte"), ("/api/killswitch", "notaus"), ("/api/audit", "protokoll"),
+         ("/api/settings", "einstellungen"), ("/api/backup", "einstellungen"), ("/api/digest", "einstellungen"),
+         ("/api/agent/", "claude"), ("/api/keys", "claude"),
+         ("/api/overview", "mail"), ("/api/routines", "mail"), ("/api/templates", "mail"), ("/api/runs", "mail"),
+         ("/api/outbox", "mail"), ("/api/contacts", "mail"), ("/api/assistant", "mail")]
+
+
+def required_perm(method, path, role):
+    if role == "dev":
+        return "__dev__"
+    area = next((a for prefix, a in AREAS if path.startswith(prefix)), None)
+    if area in ("mail", "kalender", "datenbank"):
+        if method == "GET":
+            return "datenbank.export" if area == "datenbank" and path.endswith("/export") else area
+        if area == "datenbank" and method == "DELETE" and re.match(r"^/api/rc/(candidates|jobs|companies)/\d+$", path):
+            return "datenbank.loeschen"
+        return area + ".bearbeiten"
+    if area == "chat":
+        return "__admin__" if role == "admin" else "chat"      # Kanäle archivieren bleibt Admin-Sache
+    if area == "einstellungen" and method == "GET":
+        return None                       # jeder sieht seine Einstellungen-Seite
+    if area:
+        return area
+    return "__admin__" if role == "admin" else None
+
+
+def need(user, role, method="GET", path=""):
     if not user:
         raise ApiError("Bitte anmelden.", 401)
-    if RANK[user["role"]] < RANK[role]:
+    perm = required_perm(method, path, role)
+    if perm == "__dev__":
+        ok = user["role"] == "dev"
+    elif perm == "__admin__":
+        ok = auth.is_admin(user)
+    else:
+        ok = perm is None or auth.has(user, perm)
+    if not ok:
         raise ApiError("Dafür fehlt die Berechtigung.", 403)
 
 
@@ -103,8 +139,8 @@ def chat_list(h, user, b, q):
 @route("POST", "/api/chat/channels", "viewer")
 def chat_new(h, user, b, q):
     private = bool(b.get("private"))
-    if not private:
-        need(user, "staff")   # Kanäle für alle legen Mitarbeiter und Admins an, Gruppen darf jeder
+    if not private and not auth.has(user, "chat.kanaele"):
+        raise ApiError("Kanäle für alle darfst du nicht anlegen. Eine Gruppe geht.", 403)
     return {"id": chat_call(chat.create_channel, user, body_str(b, "name", 60), body_str(b, "topic", 200),
                             private, b.get("members") or [])}
 
@@ -195,6 +231,23 @@ def cal_check(h, user, b, q):
 # ================================================================ Recruiting-Datenbank
 def qs(q, key, default=""):
     return (q.get(key) or [default])[0]
+
+
+@route("GET", "/api/rights", "viewer")
+def rights_get(h, user, b, q):
+    r = auth.rights()
+    return {"perms": [{"key": k, "group": g, "label": l} for k, g, l in auth.PERMS], "roles": auth.ROLE_LABEL,
+            "rights": {role: sorted(v) for role, v in r.items()}, "editable": list(auth.EDITABLE_BY.get(user["role"], ())),
+            "fixed": {"admin": sorted(auth.ADMIN_FIXED)}}
+
+
+@route("PUT", "/api/rights", "viewer")
+def rights_put(h, user, b, q):
+    data = b.get("rights")
+    if not isinstance(data, dict):
+        raise ApiError("Rechte fehlen.")
+    auth.set_rights(user, {k: v for k, v in data.items() if isinstance(v, list)})
+    return rights_get(h, user, b, q)
 
 
 @route("GET", "/api/rc/meta", "viewer")
@@ -453,7 +506,8 @@ def me(h, user, b, q):
             "assistant": {"ok": ok, "info": why}, "kill_switch": db.setting("kill_switch") == "1",
             "test_mode": db.setting("test_mode") == "1",
             "pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"] if user else 0,
-            "unread": chat.unread_total(user) if user else 0,
+            "unread": chat.unread_total(user) if user and auth.has(user, "chat") else 0,
+            "perms": auth.perms_of(user), "roles": auth.ROLE_LABEL,
             "notifications": calendar_.notifications(user, limit=1)["unread"] if user else 0}
 
 
@@ -1060,7 +1114,7 @@ class Handler(BaseHTTPRequestHandler):
                 hit = rx.match(url.path)
                 if m == method and hit:
                     if role:
-                        need(user, role)
+                        need(user, role, method, url.path)
                     args = [int(a) if a and a.isdigit() else a for a in hit.groups()]
                     res = fn(self, user, body, parse_qs(url.query), *args)
                     if isinstance(res, FileResponse):

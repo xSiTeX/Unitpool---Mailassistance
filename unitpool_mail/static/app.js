@@ -121,9 +121,20 @@ function fmtRel(ts) {
   if (a < 60) return s > 0 ? "gleich" : "gerade eben";
   return s > 0 ? "in " + f : "vor " + f;
 }
-const ROLE = { dev: "Entwickler", admin: "Admin", staff: "Mitarbeiter", viewer: "Leser" };
-const RANKS = { viewer: 0, staff: 1, admin: 2, dev: 3 };
-const can = (role) => ME && ME.user && RANKS[ME.user.role] >= RANKS[role];
+const ROLE = { dev: "Entwickler", admin: "Admin", staff: "Mitarbeiter", viewer: "Leser", gast: "Gast" };
+// Rechte kommen vom Server (Verwaltung → Rechte). can() übersetzt die alten Stufen in das Recht des aktuellen Bereichs.
+const perm = (p) => !!(ME && ME.user && (ME.user.role === "dev" || (ME.perms || []).includes(p)));
+let CUR_APP = "hub";
+const AREA_WRITE = { mail: "mail.bearbeiten", cal: "kalender.bearbeiten", db: "datenbank.bearbeiten", chat: "chat.kanaele", hub: "kalender.bearbeiten", admin: "einstellungen" };
+const AREA_ADMIN = { db: "datenbank.loeschen", admin: "team", mail: "einstellungen", cal: "kalender.bearbeiten" };
+const can = (role) => {
+  if (!ME || !ME.user) return false;
+  if (role === "viewer") return true;
+  if (role === "dev") return ME.user.role === "dev";
+  if (role === "staff") return perm(AREA_WRITE[CUR_APP] || "mail.bearbeiten");
+  if (role === "admin") return CUR_APP === "chat" ? ["admin", "dev"].includes(ME.user.role) : perm(AREA_ADMIN[CUR_APP] || "einstellungen");
+  return false;
+};
 
 const RUN_STATUS = { running: ["läuft", "acc pulse"], done: ["fertig", "ok"], error: ["Fehler", "bad"], stopped: ["gestoppt", "warn"] };
 const OUT_STATUS = { pending: ["wartet", "warn"], sent: ["gesendet", "ok"], draft: ["Entwurf abgelegt", "acc"], discarded: ["verworfen", ""], error: ["Fehler", "bad"], approved: ["freigegeben", "acc"] };
@@ -216,10 +227,10 @@ function authPage(kind) {
 // ------------------------------------------------------------ Rahmen: Umgebung mit Tabs
 const APPS = [
   { id: "hub", short: "Start", label: "Start", icon: "grid", href: "#/", role: "viewer", desc: "Überblick über alles" },
-  { id: "mail", short: "Mail", label: "Mail-Assistant", icon: "mail", href: "#/mail", role: "viewer", desc: "Routinen, Erinnerungen und Freigaben" },
-  { id: "chat", short: "Chat", label: "Chat", icon: "chat", href: "#/chat", role: "viewer", desc: "Kanäle, Gruppen, Dateien und Claude" },
-  { id: "db", short: "Daten", label: "Datenbank", icon: "database", href: "#/datenbank", role: "viewer", desc: "Kandidaten, Kunden und Aufträge" },
-  { id: "cal", short: "Kalender", label: "Kalender", icon: "calendar", href: "#/kalender", role: "viewer", desc: "Termine für dich und das Team" },
+  { id: "mail", perm: "mail", short: "Mail", label: "Mail-Assistant", icon: "mail", href: "#/mail", role: "viewer", desc: "Routinen, Erinnerungen und Freigaben" },
+  { id: "chat", perm: "chat", short: "Chat", label: "Chat", icon: "chat", href: "#/chat", role: "viewer", desc: "Kanäle, Gruppen, Dateien und Claude" },
+  { id: "db", perm: "datenbank", short: "Daten", label: "Datenbank", icon: "database", href: "#/datenbank", role: "viewer", desc: "Kandidaten, Kunden und Aufträge" },
+  { id: "cal", perm: "kalender", short: "Kalender", label: "Kalender", icon: "calendar", href: "#/kalender", role: "viewer", desc: "Termine für dich und das Team" },
   { id: "admin", short: "Mehr", label: "Verwaltung", icon: "gear", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen" },
 ];
 const SUBNAV = {
@@ -227,7 +238,7 @@ const SUBNAV = {
     ["#/mail/laeufe", "Läufe", "viewer"], ["#/mail/vorlagen", "Vorlagen", "viewer"], ["#/mail/kontakte", "Kontakte", "viewer"]],
   db: [["#/datenbank", "Übersicht", "viewer"], ["#/datenbank/kandidaten", "Kandidaten", "viewer"], ["#/datenbank/auftraege", "Aufträge", "viewer"],
     ["#/datenbank/kunden", "Kunden", "viewer"]],
-  admin: [["#/team", "Team und Zugänge", "admin"], ["#/protokoll", "Protokoll", "viewer"], ["#/einstellungen", "Einstellungen", "viewer"]],
+  admin: [["#/team", "Team und Zugänge", "team"], ["#/rechte", "Rechte", "rechte"], ["#/protokoll", "Protokoll", "protokoll"], ["#/einstellungen", "Einstellungen", "viewer"]],
 };
 const countBadge = (n, label) => n ? h("span", { class: "count", "aria-label": n + " " + label }, n > 99 ? "99+" : n) : null;
 function appCount(id) { return id === "chat" ? countBadge(ME.unread, "ungelesen") : id === "mail" ? countBadge(ME.pending, "offen") : null; }
@@ -264,18 +275,18 @@ function confirmDanger(title, body, verb, safe) {
 }
 
 function shell(content, active, app) {
-  const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => can(a.role)).map((a) =>
+  const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => !a.perm || perm(a.perm)).map((a) =>
     h("a", { href: a.href, class: "tab" + (a.id === app ? " on" : ""), "data-app": a.id, "aria-current": a.id === app ? "page" : null },
       icon(a.icon), h("span", { class: "lbl" }, a.label), h("span", { class: "lbl-s", "aria-hidden": "true" }, a.short), appCount(a.id))));
   const notices = app === "mail" ? [
     ME.test_mode ? h("span", { class: "notice", "data-tip": "Alle Mails gehen an die Testadresse, nicht an Kunden", tabindex: "0" }, h("span", { class: "dot" }), "Testmodus") : null,
     ME.provider === "demo" ? h("span", { class: "notice tip-left", "data-tip": "Postfach und Versand sind simuliert", tabindex: "0" }, "Demo-Daten") : null] : [];
-  const sub = SUBNAV[app] ? h("nav", { class: "subbar", "aria-label": "Unterbereiche" }, SUBNAV[app].filter((n) => can(n[2])).map(([href, label]) =>
+  const sub = SUBNAV[app] ? h("nav", { class: "subbar", "aria-label": "Unterbereiche" }, SUBNAV[app].filter((n) => n[2] === "viewer" || perm(n[2])).map(([href, label]) =>
     h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, label,
       href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null)), notices.filter(Boolean).length ? h("div", { class: "notices" }, notices) : null) : null;
   const kill = ME.kill_switch
-    ? (can("admin") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
-    : (can("admin") ? h("button", { class: "btn sm danger tip-down tip-left", onclick: () => toggleKill(true), "aria-label": "Not-Aus: alle Routinen und jeden Mail-Versand anhalten", "data-tip": "Alle Routinen und Mails sofort anhalten" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
+    ? (perm("notaus") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
+    : (perm("notaus") ? h("button", { class: "btn sm danger tip-down tip-left", onclick: () => toggleKill(true), "aria-label": "Not-Aus: alle Routinen und jeden Mail-Versand anhalten", "data-tip": "Alle Routinen und Mails sofort anhalten" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
   const top = h("header", { class: "topbar" },
     h("a", { href: "#/", class: "brand", "aria-label": "Zur Startseite" }, h("img", { src: "/static/logo.png", alt: "Unitpool", class: "logo", width: 124, height: 26 }), h("span", { class: "brand-env" }, "Umgebung")),
     tabs,
@@ -384,13 +395,13 @@ async function pageHub() {
   return h("div", {},
     h("div", { class: "hub-head" },
       h("div", {}, h("h1", {}, hello), h("p", {}, dateLine)),
-      h("div", { class: "row" }, h("a", { class: "btn", href: "#/chat/claude" }, icon("spark"), "Claude fragen"),
+      h("div", { class: "row" }, perm("claude") && perm("chat") ? h("a", { class: "btn", href: "#/chat/claude" }, icon("spark"), "Claude fragen") : null,
         can("staff") ? h("a", { class: "btn primary", href: "#/kalender/termin/neu?d=" + today }, icon("plus"), "Termin anlegen") : null)),
     h("div", { class: "stats" },
-      stat(d.mail.pending, "Warten auf Freigabe", "#/mail/freigaben"),
-      stat(d.unread, "Ungelesen im Chat", "#/chat"),
-      stat(todayCount, "Deine Termine heute", "#/kalender"),
-      stat(d.mail.active, "Aktive Mail-Routinen", "#/mail/routinen")),
+      perm("mail") ? stat(d.mail.pending, "Warten auf Freigabe", "#/mail/freigaben") : null,
+      perm("chat") ? stat(d.unread, "Ungelesen im Chat", "#/chat") : null,
+      perm("kalender") ? stat(todayCount, "Deine Termine heute", "#/kalender") : null,
+      perm("mail") ? stat(d.mail.active, "Aktive Mail-Routinen", "#/mail/routinen") : null),
     h("div", { class: "hub-grid" },
       h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Deine nächsten Termine"), h("a", { href: "#/kalender" }, "Kalender öffnen")),
         h("div", { class: "card flush" }, events)),
@@ -1228,7 +1239,7 @@ async function pageTeam() {
     const r = h("div", { class: "inline3 member-row", style: { marginBottom: "8px" } },
       h("input", { type: "text", placeholder: "Name", "aria-label": "Name", "data-k": "name" }),
       h("input", { type: "email", placeholder: "E-Mail (= Postfach)", "aria-label": "E-Mail", "data-k": "email" }),
-      h("select", { "aria-label": "Rolle", "data-k": "role" }, h("option", { value: "staff" }, "Mitarbeiter"), h("option", { value: "viewer" }, "Leser"), h("option", { value: "admin" }, "Admin")));
+      h("select", { "aria-label": "Rolle", "data-k": "role" }, h("option", { value: "staff" }, "Mitarbeiter"), h("option", { value: "viewer" }, "Leser"), h("option", { value: "gast" }, "Gast"), h("option", { value: "admin" }, "Admin")));
     rowsBox.append(r);
   };
   for (let i = 0; i < 4; i++) addRow();
@@ -1325,7 +1336,7 @@ async function pageAudit() {
 async function pageSettings() {
   const d = await api("GET", "/api/settings");
   const s = d.settings;
-  const admin = can("admin");
+  const admin = perm("einstellungen");
   const testMode = h("input", { type: "checkbox", checked: s.test_mode === "1", disabled: !admin });
   const els = {};
   const inp = (k, type, attrs) => (els[k] = h(type === "textarea" ? "textarea" : "input", Object.assign({ type: type === "textarea" ? null : type, value: s[k], disabled: !admin }, attrs || {})));
@@ -1867,6 +1878,41 @@ async function pageCompanyForm(m) {
     isNew ? "#/datenbank/kunden" : "#/datenbank/kunden/" + c.id);
 }
 
+// ------------------------------------------------------------ Rechte je Rolle (Admin und Dev)
+async function pageRights() {
+  const d = await api("GET", "/api/rights");
+  const roles = ["admin", "staff", "viewer", "gast"];
+  const state = Object.fromEntries(roles.map((r) => [r, new Set(d.rights[r] || [])]));
+  const editable = new Set(d.editable);
+  const fixed = new Set(d.fixed.admin);
+  const groups = [...new Set(d.perms.map((p) => p.group))];
+  const err = h("div", { class: "err", role: "alert" });
+  const save = h("button", { class: "btn primary", disabled: !editable.size || null, onclick: async () => {
+    err.textContent = ""; save.disabled = true;
+    try {
+      await api("PUT", "/api/rights", { rights: Object.fromEntries([...editable].map((r) => [r, [...state[r]]])) });
+      ME = await api("GET", "/api/me"); toast("Rechte gespeichert"); render(true);
+    } catch (e) { err.textContent = e.message; save.disabled = false; }
+  } }, "Rechte speichern");
+  const cell = (role, p) => {
+    const locked = !editable.has(role) || (role === "admin" && fixed.has(p.key));
+    const box = h("input", { type: "checkbox", checked: state[role].has(p.key), disabled: locked || null,
+      "aria-label": d.roles[role] + ": " + p.label, onchange: (e) => { e.target.checked ? state[role].add(p.key) : state[role].delete(p.key); } });
+    return h("td", { class: "rc-cell" }, box);
+  };
+  const table = h("table", { class: "rights" },
+    h("thead", {}, h("tr", {}, h("th", {}, "Recht"), roles.map((r) => h("th", { class: "rc-cell" }, d.roles[r])), h("th", { class: "rc-cell" }, d.roles.dev))),
+    h("tbody", {}, groups.map((g) => [h("tr", { class: "grp" }, h("td", { colspan: roles.length + 2 }, g)),
+      d.perms.filter((p) => p.group === g).map((p) => h("tr", {}, h("td", {}, p.label), roles.map((r) => cell(r, p)),
+        h("td", { class: "rc-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": "Entwickler: " + p.label }))))])));
+  return h("div", {},
+    pageHead("Rechte", "Was jede Rolle darf. Gilt sofort für alle Zugänge dieser Rolle.", editable.size ? save : null),
+    h("div", { class: "card flush" }, h("div", { class: "scroll-x" }, table)), err,
+    h("p", { class: "small muted", style: { marginTop: "12px" } },
+      ME.user.role === "dev" ? "Als Entwickler änderst du alle Rollen. Admins behalten immer „Team verwalten“ und „Rechte verwalten“."
+        : "Admins ändern Mitarbeiter, Leser und Gast. Die Rechte der Admin-Rolle ändert nur ein Entwickler. Entwickler haben immer alles."));
+}
+
 // ------------------------------------------------------------ Router
 const ROUTES = [
   [/^#?\/?$/, pageHub, "#/", "hub"],
@@ -1899,6 +1945,7 @@ const ROUTES = [
   [/^#\/kalender$/, pageCalendar, "#/kalender", "cal"],
   [/^#\/kalender\/termin\/(neu|\d+)$/, pageEventForm, "#/kalender", "cal"],
   [/^#\/team$/, pageTeam, "#/team", "admin"],
+  [/^#\/rechte$/, pageRights, "#/rechte", "admin"],
   [/^#\/protokoll$/, pageAudit, "#/protokoll", "admin"],
   [/^#\/einstellungen$/, pageSettings, "#/einstellungen", "admin"],
 ];
@@ -1924,6 +1971,7 @@ async function renderInner(quiet, seq) {
   const hash = location.hash.split("?")[0];
   const hit = ROUTES.map(([rx, fn, nav, app]) => [hash.match(rx), fn, nav, app]).find((x) => x[0]);
   const [m, fn, nav, app] = hit || [null, pageHub, "#/", "hub"];
+  CUR_APP = app;
   let content;
   try { content = await fn(m); } catch (e) { content = h("div", { class: "card" }, h("div", { class: "err" }, e.message)); }
   if (seq !== renderSeq) return;

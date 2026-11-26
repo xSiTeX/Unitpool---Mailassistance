@@ -1,2 +1,2 @@
 """Unitpool-Mailassistant: Routine-Mails mit Übersicht, Freigaben und Claude als Operator."""
-VERSION = "0.10.0"
+VERSION = "0.11.0"

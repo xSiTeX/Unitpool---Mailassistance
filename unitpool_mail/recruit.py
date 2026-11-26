@@ -68,13 +68,13 @@ def init():
 
 # ---------------------------------------------------------------- Hilfen
 def _can_write(user):
-    if user["role"] == "viewer":
-        raise RecruitError("Leser können nichts ändern.", 403)
+    if not auth.has(user, "datenbank.bearbeiten"):
+        raise RecruitError("Dein Zugang darf in der Datenbank nichts ändern.", 403)
 
 
 def _can_delete(user):
-    if not auth.is_admin(user):
-        raise RecruitError("Löschen dürfen nur Admins und Entwickler.", 403)
+    if not auth.has(user, "datenbank.loeschen"):
+        raise RecruitError("Dein Zugang darf in der Datenbank nichts löschen.", 403)
 
 
 def _s(data, key, maxlen=500):

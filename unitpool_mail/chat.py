@@ -217,7 +217,10 @@ def post(user, cid, body, run_claude=True, file_id=None):
                (cid, user["id"], user["name"], body, db.now(), file_id))
     mark_read(user, ch)
     if run_claude and body and wants_claude(ch, body):
-        ask_claude(user, ch)
+        if auth.has(user, "claude"):
+            ask_claude(user, ch)
+        else:
+            bot_post(cid, "Claude ist für deinen Zugang nicht freigegeben. Ein Admin kann das unter Verwaltung → Rechte ändern.")
     return db.one("SELECT id, user_id, author, body, created, bot, file_id FROM messages WHERE id=?", (mid,))
 
 

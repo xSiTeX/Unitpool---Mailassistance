@@ -131,8 +131,8 @@ def _set_people(eid, people):
 
 
 def save(user, data, eid=None):
-    if user["role"] == "viewer":
-        raise CalendarError("Leser können keine Termine anlegen.", 403)
+    if not auth.has(user, "kalender.bearbeiten"):
+        raise CalendarError("Dein Zugang darf keine Termine anlegen oder ändern.", 403)
     e, people = _clean(data, user)
     if eid:
         old = get(user, eid)

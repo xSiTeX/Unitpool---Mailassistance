@@ -133,9 +133,19 @@ def _conflict_text(user, ids, start, end, exclude=None):
     return "Achtung, Überschneidungen: " + "; ".join("%s hat %s (%s–%s)" % (x["person"], x["title"], _fmt(x["start"]), time.strftime("%H:%M", time.localtime(x["end"]))) for x in c)
 
 
+TOOL_PERM = {"kalender_anzeigen": "kalender", "termin_aus_satz": "kalender", "freie_zeit_finden": "kalender",
+             "termin_anlegen": "kalender.bearbeiten", "termin_aendern": "kalender.bearbeiten", "abgleich_mit_kollege": "kalender.bearbeiten",
+             "chat_nachricht": "chat", "mail_lagebild": "mail", "kandidaten_suchen": "datenbank", "kandidat_anzeigen": "datenbank",
+             "auftraege_anzeigen": "datenbank", "passende_kandidaten": "datenbank", "kandidat_anlegen": "datenbank.bearbeiten",
+             "kandidat_phase_setzen": "datenbank.bearbeiten", "recruiting_notiz": "datenbank.bearbeiten"}
+
+
 def run(user, name, args):
     """Führt ein Werkzeug als `user` aus und gibt Text für Claude zurück."""
     args = args or {}
+    perm = TOOL_PERM.get(name)
+    if not auth.has(user, "claude") or (perm and not auth.has(user, perm)):
+        return "Fehler: Dafür hat %s keine Berechtigung." % user["name"]
     try:
         return _run(user, name, args)
     except (ToolError, calendar_.CalendarError, chat.ChatError, recruit.RecruitError) as e:
