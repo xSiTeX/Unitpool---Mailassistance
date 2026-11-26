@@ -105,7 +105,7 @@ class RecruitWebTests(WebTests):
         self.assertEqual(code, 200, p)
         code, d = self.call("GET", "/api/rc/jobs/%d" % job["id"])
         self.assertEqual(d["pipeline"][0]["stage"], "vorgestellt")
-        self.assertEqual(self.call("GET", "/api/rc/search?q=meier")[1]["candidates"][0]["id"], c["id"])
+        self.assertIn(c["id"], [x["id"] for x in self.call("GET", "/api/rc/search?q=meier")[1]["candidates"]])   # zwei Meier, Reihenfolge egal
         # Upload und Download (immer als Anhang)
         req = urllib.request.Request("http://127.0.0.1:%d/api/rc/files/kandidat/%d" % (self.port, c["id"]), data=b"<html>cv</html>", method="POST")
         for kk, v in {"X-Requested-With": "unitpool", "Content-Type": "application/octet-stream", "X-Filename": "cv.html", "Cookie": self.cookie}.items():

@@ -7,7 +7,8 @@ from datetime import datetime, timedelta
 
 from . import auth, compose, config, db, providers
 
-KINDS = {"no_reply": "Erinnerung bei fehlender Antwort"}
+KINDS = {"no_reply": "Erinnerung bei fehlender Antwort", "test_mail": "Testmail in festem Abstand"}
+TEST_DEFAULTS = {"every_minutes": 5, "max_mails": 12}
 MODES = {"review": "Entwurf zur Freigabe", "draft": "Entwurf in Outlook ablegen", "auto": "Autonom senden"}
 DEFAULT_PARAMS = {"days": 21, "max_age_days": 60, "only_domains": [], "exclude_domains": [],
                   "exclude_emails": [], "subject_contains": "", "subject_excludes": ""}
@@ -42,6 +43,28 @@ def clean_params(p):
     for k in ("subject_contains", "subject_excludes"):
         out[k] = (p.get(k) or "").strip()
     return out
+
+
+def clean_test_params(p):
+    """Testmail: Abstand 5 bis 1440 Minuten, höchstens 50 Mails, dann stoppt die Routine von selbst."""
+    p = p or {}
+    try:
+        every = int(p.get("every_minutes", TEST_DEFAULTS["every_minutes"]))
+        most = int(p.get("max_mails", TEST_DEFAULTS["max_mails"]))
+    except (TypeError, ValueError):
+        raise RoutineError("Abstand und Anzahl müssen Zahlen sein.")
+    if not 5 <= every <= 1440:
+        raise RoutineError("Abstand bitte zwischen 5 und 1440 Minuten.")
+    if not 1 <= most <= 50:
+        raise RoutineError("Anzahl bitte zwischen 1 und 50 Mails.")
+    return {"every_minutes": every, "max_mails": most}
+
+
+def plan_next(routine, after=None):
+    """Nächster Lauf: Testmail im festen Abstand, sonst nach Wochentagen und Uhrzeit."""
+    if routine.get("kind") == "test_mail":
+        return int((after or time.time()) + routine["params"]["every_minutes"] * 60)
+    return next_run(routine.get("schedule"), after)
 
 
 def clean_schedule(s):
@@ -99,6 +122,9 @@ def routine_row(r):
     r["params"] = json.loads(r["params"] or "{}")
     r["schedule"] = json.loads(r["schedule"]) if r["schedule"] else None
     r["schedule_label"] = schedule_label(r["schedule"])
+    if r["kind"] == "test_mail":
+        r["schedule_label"] = "alle %d Min., Stopp nach %d Mails" % (r["params"].get("every_minutes", 5),
+                                                                    r["params"].get("max_mails", 12))
     r["mode_label"] = MODES.get(r["mode"], r["mode"])
     r["kind_label"] = KINDS.get(r["kind"], r["kind"])
     return r
@@ -122,10 +148,18 @@ def save_routine(data, user, rid=None):
     mode = data.get("mode") or "review"
     if mode not in MODES:
         raise RoutineError("Unbekannter Modus.")
+    if kind == "test_mail":           # schickt ohne Freigabe, aber nur an die eigene Testadresse
+        if not auth.is_admin(user):
+            raise RoutineError("Testmail-Routinen legt nur ein Admin oder Entwickler an.")
+        if not (db.setting("test_address") or "").strip():
+            raise RoutineError("Erst unter Einstellungen eine Testadresse eintragen. Nur dorthin gehen Testmails.")
+        mode = "auto"
     if mode == "auto" and not auth.is_admin(user):
         raise RoutineError("Autonom senden darf nur ein Admin einschalten.")
-    params = clean_params(data.get("params"))
-    sched = clean_schedule(data.get("schedule"))
+    params = clean_test_params(data.get("params")) if kind == "test_mail" else clean_params(data.get("params"))
+    sched = None if kind == "test_mail" else clean_schedule(data.get("schedule"))
+    if kind == "test_mail":
+        params["after_id"] = last_outbox_id()     # Zähler beginnt beim Speichern neu
     try:
         limit = max(1, min(int(data.get("daily_limit") or 20), 500))
     except (TypeError, ValueError):
@@ -133,7 +167,7 @@ def save_routine(data, user, rid=None):
     mailbox = (data.get("mailbox") or user.get("mailbox") or user["email"]).strip().lower()
     if not auth.is_admin(user) and mailbox != (user.get("mailbox") or user["email"]).lower():
         raise RoutineError("Mitarbeiter können nur ihr eigenes Postfach verwenden.")
-    nr = next_run(sched)
+    nr = db.now() if kind == "test_mail" else next_run(sched)    # Testmail: erste Mail beim nächsten Takt
     approved = user["id"] if mode == "auto" else None
     if rid:
         old = get_routine(rid)
@@ -161,8 +195,12 @@ def set_status(rid, status, user):
         raise RoutineError("Routine nicht gefunden.")
     if not auth.is_admin(user) and r["created_by"] != user["id"]:
         raise RoutineError("Nur eigene Routinen.")
-    db.x("UPDATE routines SET status=?, next_run=? WHERE id=?",
-         (status, next_run(r["schedule"]) if status == "active" else None, rid))
+    if status == "active" and r["kind"] == "test_mail":   # Fortsetzen startet den Test neu (Zähler ab jetzt)
+        prm = dict(r["params"], after_id=last_outbox_id())
+        db.x("UPDATE routines SET status=?, next_run=?, params=? WHERE id=?", (status, db.now(), json.dumps(prm), rid))
+    else:
+        db.x("UPDATE routines SET status=?, next_run=? WHERE id=?",
+             (status, plan_next(r) if status == "active" else None, rid))
     db.audit(user, "Routine " + ("fortgesetzt" if status == "active" else "pausiert"), r["name"])
 
 
@@ -259,8 +297,12 @@ def build_mail(routine, hit, template, settings, now=None):
 def preview(routine, provider=None):
     """Trockenlauf: zeigt Treffer und erste Mail, ohne etwas anzulegen."""
     tpl = db.one("SELECT * FROM templates WHERE id=?", (routine["template_id"],))
-    hits, skipped = find_no_reply(routine, provider=provider)
     s = db.settings()
+    if routine.get("kind") == "test_mail":
+        mail = build_test_mail(routine, tpl, s, 1)
+        return {"hits": [{"to": mail["to"][0][1], "subject": mail["subject"], "sent_at": db.now()}],
+                "skipped": [], "sample": mail}
+    hits, skipped = find_no_reply(routine, provider=provider)
     sample = None
     items = []
     for h in hits:
@@ -302,7 +344,7 @@ def _run(rid, started_by, user, provider, now):
              (db.now(), status, counts["found"], counts["skipped"], counts["queued"], counts["sent"],
               json.dumps(log, ensure_ascii=False), error, run_id))
         db.x("UPDATE routines SET last_run=?, next_run=? WHERE id=?",
-             (db.now(), next_run(routine["schedule"]) if routine["status"] == "active" else None, rid))
+             (db.now(), plan_next(routine) if routine["status"] == "active" else None, rid))
         return db.one("SELECT * FROM runs WHERE id=?", (run_id,))
 
     if s["kill_switch"] == "1":
@@ -312,6 +354,9 @@ def _run(rid, started_by, user, provider, now):
         tpl = db.one("SELECT * FROM templates WHERE id=?", (routine["template_id"],))
         if not tpl:
             raise RoutineError("Die Vorlage dieser Routine gibt es nicht mehr.")
+        if routine["kind"] == "test_mail":
+            _run_test(routine, run_id, tpl, s, provider, now, log, counts)
+            return finish("done")
         hits, skipped = find_no_reply(routine, now=now, provider=provider)
         counts["found"] = len(hits)
         for sk in skipped:
@@ -357,6 +402,71 @@ def _run(rid, started_by, user, provider, now):
     except Exception as e:   # Lauf darf nie hängen bleiben
         log.append({"result": "Fehler", "reason": "Interner Fehler: %s" % e})
         return finish("error", "Interner Fehler: %s" % e)
+
+
+# ---------------------------------------------------------------- Testmail
+def last_outbox_id():
+    return db.one("SELECT COALESCE(MAX(id), 0) AS n FROM outbox")["n"]
+
+
+def test_sent(routine):
+    """Testmails seit dem letzten Speichern oder Fortsetzen."""
+    return db.one("SELECT COUNT(*) AS n FROM outbox WHERE routine_id=? AND status='sent' AND id>?",
+                  (routine["id"], routine["params"].get("after_id", 0)))["n"]
+
+
+def build_test_mail(routine, tpl, settings, n, now=None):
+    now = now or time.time()
+    to = (settings.get("test_address") or "").strip()
+    if not to:
+        raise RoutineError("Keine Testadresse eingetragen (Einstellungen).")
+    fields, contact = compose.fields_for([("Test", to)], "Testlauf", now, sender_name(routine["mailbox"]), now)
+    mail = compose.render(tpl, fields, contact, sender_name=fields["absender"], settings=settings)
+    mail["subject"] = "[TEST %d/%d] %s" % (n, routine["params"]["max_mails"], mail["subject"])
+    mail["to"] = [("Test", to)]
+    return mail
+
+
+def _run_test(routine, run_id, tpl, s, provider, now, log, counts):
+    """Eine Testmail an die Testadresse. Nach max_mails pausiert die Routine von selbst."""
+    p = providers.get() if provider is None else provider
+    most = routine["params"]["max_mails"]
+    done = test_sent(routine)
+
+    def stop(reason):
+        db.x("UPDATE routines SET status='paused', next_run=NULL WHERE id=?", (routine["id"],))
+        routine["status"] = "paused"
+        log.append({"result": "beendet", "reason": reason})
+        db.audit(None, "Test-Routine beendet", "%s: %s" % (routine["name"], reason))
+
+    if done >= most:
+        return stop("%d von %d Testmails sind raus" % (done, most))
+    if min(routine["daily_limit"] - sent_today(routine["id"]), int(s["global_daily_limit"] or 50) - sent_today()) <= 0:
+        counts["skipped"] += 1
+        log.append({"result": "übersprungen", "reason": "Tageslimit erreicht"})
+        return None
+    mail = build_test_mail(routine, tpl, s, done + 1, now)
+    to = mail["to"][0][1]
+    counts["found"] = 1
+    oid = db.x("INSERT INTO outbox(run_id, routine_id, mailbox, conversation_id, message_id, to_json, to_label, "
+               "subject, plain, html, fixes, status, created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (run_id, routine["id"], routine["mailbox"], "test-%d-%d" % (routine["id"], run_id), "",
+                json.dumps(mail["to"]), to, mail["subject"], mail["plain"], mail["html"],
+                json.dumps(mail["fixes"] + mail["warnings"], ensure_ascii=False), "approved", db.now()))
+    try:
+        p.send_new(routine["mailbox"], mail, sender_name(routine["mailbox"]))
+    except providers.ProviderError as e:
+        db.x("UPDATE outbox SET status='error', error=? WHERE id=?", (str(e), oid))
+        log.append({"to": to, "subject": mail["subject"], "result": "Fehler", "reason": str(e)})
+        return None
+    db.x("UPDATE outbox SET status='sent', sent_at=?, decided_at=?, error=? WHERE id=?",
+         (db.now(), db.now(), "Testmail %d von %d" % (done + 1, most), oid))
+    db.audit(None, "Testmail verschickt", "%s – %s" % (to, mail["subject"]))
+    counts["sent"] = 1
+    log.append({"to": to, "subject": mail["subject"], "result": "gesendet", "reason": "Testmail %d von %d" % (done + 1, most)})
+    if done + 1 >= most:
+        stop("alle %d Testmails sind raus" % most)
+    return oid
 
 
 # ---------------------------------------------------------------- Freigabe und Versand

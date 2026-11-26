@@ -36,6 +36,8 @@ PROVIDER = os.environ.get("UNITPOOL_PROVIDER", "demo")
 GRAPH_TENANT_ID = os.environ.get("GRAPH_TENANT_ID", "")
 GRAPH_CLIENT_ID = os.environ.get("GRAPH_CLIENT_ID", "")
 GRAPH_CLIENT_SECRET = os.environ.get("GRAPH_CLIENT_SECRET", "")
+# "outlook": persönliches Outlook.com-Postfach zum Testen (App-Registrierung ohne Geheimnis, siehe ANLEITUNG-OUTLOOK-TEST.md)
+OUTLOOK_CLIENT_ID = os.environ.get("OUTLOOK_CLIENT_ID", "")
 
 # Claude als Operator (optional; ohne Paket oder Key ist der Assistent aus)
 CLAUDE_MODEL = os.environ.get("UNITPOOL_CLAUDE_MODEL", "claude-opus-5-5")

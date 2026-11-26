@@ -14,7 +14,8 @@
 - Aufbau:
   - `unitpool_mail/engine.py`: Erkennung, Läufe, Versand, Zeitplan. Feste Regeln, keine KI.
   - `compose.py`: Vorlagen und DIN 5008. Die Technik in `din5008.py` stammt aus dem Claude-x-Email-Plugin.
-  - `providers.py`: Demo und Microsoft Graph.
+  - `providers.py`: Demo, Microsoft Graph (Firma, App-Rechte) und Outlook (persönliches Postfach zum Testen, Gerätecode-Anmeldung, Token nur im Datenordner).
+  - Routinen-Arten in `engine.KINDS`: `no_reply` (Erinnerung) und `test_mail` (alle N Minuten, mindestens 5, nur an die Testadresse, pausiert nach max_mails, nur Admin/Dev).
   - `chat.py`: Team-Chat (Kanäle, Gruppen, Direktnachrichten, Dateien, Claude-Kanal). Claude antwortet im Hintergrund-Thread, nur lesend.
   - `calendar_.py`: Kalender (Termine mit Teilnehmern, Sichtbarkeit team/privat), Benachrichtigungen, Erinnerungen (laufen im Scheduler).
   - `recruit.py`: Recruiting-Datenbank (Kandidaten, Kunden, Ansprechpartner, Aufträge, Pipeline, Aktivitäten, Dokumente, Matching, Datenschutz). Löschen nur Admin/Dev, Leser nur lesen.

@@ -553,3 +553,6 @@ td { overflow-wrap: break-word; }
 .rights .rc-cell { text-align: center; width: 110px; }
 .rights tr.grp td { background: var(--subtle); font-size: 12px; font-weight: 600; color: var(--muted); padding-top: 8px; padding-bottom: 8px; }
 .rights input:disabled { opacity: .55; }
+
+/* ---------- hidden gilt immer, auch bei .inline/.f mit display */
+[hidden] { display: none !important; }

@@ -92,9 +92,13 @@ async function pageRoutineForm(id) {
   if (id) r = (await api("GET", "/api/routines/" + id)).routine;
   else if (location.hash.includes("vorschlag") && sessionStorage.getItem("proposal")) {
     r = JSON.parse(sessionStorage.getItem("proposal")); newTemplate = r.new_template;
-  } else r = { name: "", mode: "review", daily_limit: 20, params: Object.assign({}, rs.defaults.params), schedule: { days: [0, 1, 2, 3, 4], time: "09:00" }, template_id: ts.templates[0] && ts.templates[0].id };
+  } else r = { name: "", kind: "no_reply", mode: "review", daily_limit: 20, params: Object.assign({}, rs.defaults.params), schedule: { days: [0, 1, 2, 3, 4], time: "09:00" }, template_id: ts.templates[0] && ts.templates[0].id };
   r.schedule = r.schedule || { days: [], time: "09:00" };
-  const P = r.params;
+  let kind = r.kind || "no_reply";
+  const P = kind === "no_reply" ? r.params : Object.assign({}, rs.defaults.params);
+  const T = kind === "test_mail" ? r.params : Object.assign({}, rs.defaults.test);
+  const every = h("input", { type: "number", min: 5, max: 1440, value: T.every_minutes });
+  const maxMails = h("input", { type: "number", min: 1, max: 50, value: T.max_mails });
   const name = h("input", { type: "text", value: r.name, placeholder: "z. B. Erinnerung Angebote", required: true });
   const tplSel = h("select", {}, newTemplate ? h("option", { value: "new" }, "Neu: " + newTemplate.name + " (von Claude)") : null,
     ts.templates.map((t) => h("option", { value: t.id, selected: t.id === r.template_id ? "" : null }, t.name)));
@@ -128,11 +132,28 @@ async function pageRoutineForm(id) {
   const previewBox = h("div", {});
 
   const collect = () => ({
-    name: name.value, kind: "no_reply", template_id: tplSel.value === "new" ? null : Number(tplSel.value), mode, daily_limit: Number(limit.value),
-    mailbox: mailbox.value, schedule: dayOn.size ? { days: [...dayOn].sort(), time: time.value } : null,
-    params: { days: Number(days.value), max_age_days: Number(maxAge.value), only_domains: only.value, exclude_domains: excl.value,
-      exclude_emails: exclMails.value, subject_contains: subj.value, subject_excludes: subjNot.value },
+    name: name.value, kind, template_id: tplSel.value === "new" ? null : Number(tplSel.value), mode, daily_limit: Number(limit.value),
+    mailbox: mailbox.value, schedule: kind === "no_reply" && dayOn.size ? { days: [...dayOn].sort(), time: time.value } : null,
+    params: kind === "test_mail" ? { every_minutes: Number(every.value), max_mails: Number(maxMails.value) }
+      : { days: Number(days.value), max_age_days: Number(maxAge.value), only_domains: only.value, exclude_domains: excl.value,
+        exclude_emails: exclMails.value, subject_contains: subj.value, subject_excludes: subjNot.value },
   });
+  // Art: Erinnerung (Regeln, Zeitplan, Modus) oder Testmail (Abstand, Anzahl, nur an die Testadresse)
+  const replyOnly = [], testOnly = [];
+  const R = (el) => (replyOnly.push(el), el), TT = (el) => (testOnly.push(el), el);
+  const kinds = [["no_reply", "Erinnerung", "An alle, die auf eine gesendete Mail nicht geantwortet haben."],
+    ["test_mail", "Testmail", "Im festen Abstand an deine Testadresse, stoppt von selbst. Nur Admin."]];
+  const kindWrap = h("div", { class: "radio-cards", role: "radiogroup", "aria-label": "Art" });
+  const drawKinds = () => {
+    kindWrap.replaceChildren(...kinds.map(([v, t, s]) => {
+      const dis = v === "test_mail" && !can("admin");
+      return h("label", { class: (kind === v ? "on" : "") + (dis ? " disabled" : "") },
+        h("input", { type: "radio", name: "kind", value: v, checked: kind === v, disabled: dis || (id && kind !== v) || null, onchange: () => { kind = v; drawKinds(); } }), h("b", {}, t), h("span", {}, s));
+    }));
+    replyOnly.forEach((el) => { el.hidden = kind !== "no_reply"; });
+    testOnly.forEach((el) => { el.hidden = kind !== "test_mail"; });
+    previewBtn.replaceChildren(icon("eye"), kind === "test_mail" ? "Vorschau der Testmail" : "Vorschau: wen würde es treffen?");
+  };
   async function ensureTemplate(data) {
     if (tplSel.value !== "new") return data;
     const t = await api("POST", "/api/templates", newTemplate);
@@ -160,22 +181,28 @@ async function pageRoutineForm(id) {
       } catch (ex) { err.textContent = ex.message; save.disabled = false; }
     },
   },
+  h("div", { class: "card", style: { marginBottom: "16px" } }, h("h2", {}, "Art"), kindWrap),
   h("div", { class: "grid g2" },
     h("div", { class: "card" }, h("h2", {}, "Was und wen"),
       field("Name", name), field("Vorlage", tplSel, newTemplate ? "Claude hat aus deinem Text eine Vorlage gemacht. Sie wird beim Speichern angelegt." : h("a", { href: "#/mail/vorlagen" }, "Vorlagen bearbeiten")),
-      h("div", { class: "inline" }, field("Erinnern nach (Tagen)", days, "ohne Antwort"), field("Ältere ignorieren ab (Tagen)", maxAge)),
-      h("div", { class: "inline" }, field("Nur diese Domains", only), field("Domains ausschließen", excl)),
-      field("Adressen ausschließen", exclMails),
-      h("div", { class: "inline" }, field("Betreff enthält", subj), field("Betreff enthält nicht", subjNot))),
+      ...[
+        h("div", { class: "inline" }, field("Erinnern nach (Tagen)", days, "ohne Antwort"), field("Ältere ignorieren ab (Tagen)", maxAge)),
+        h("div", { class: "inline" }, field("Nur diese Domains", only), field("Domains ausschließen", excl)),
+        field("Adressen ausschließen", exclMails),
+        h("div", { class: "inline" }, field("Betreff enthält", subj), field("Betreff enthält nicht", subjNot))].map(R),
+      ...[h("p", { class: "small muted" }, "Empfänger ist immer die Testadresse aus ", h("a", { href: "#/einstellungen" }, "Einstellungen"), ". Kunden bekommen nichts.")].map(TT)),
     h("div", { class: "card" }, h("h2", {}, "Wann und wie"),
-      h("div", { class: "f" }, h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "5px" } }, "Zeitplan"),
-        h("div", { class: "row" }, h("div", { class: "seg", role: "group", "aria-label": "Wochentage" }, dayBtns), time),
-        h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Keine Tage gewählt = nur von Hand starten.")),
-      h("div", { style: { height: "12px" } }),
-      h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "6px" } }, "Modus"), modeWrap,
+      ...[h("div", {},
+        h("div", { class: "f" }, h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "5px" } }, "Zeitplan"),
+          h("div", { class: "row" }, h("div", { class: "seg", role: "group", "aria-label": "Wochentage" }, dayBtns), time),
+          h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Keine Tage gewählt = nur von Hand starten.")),
+        h("div", { style: { height: "12px" } }),
+        h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "6px" } }, "Modus"), modeWrap)].map(R),
+      ...[h("div", { class: "inline" }, field("Alle (Minuten)", every, "mindestens 5"), field("Stopp nach (Mails)", maxMails, "danach pausiert die Routine"))].map(TT),
       h("div", { class: "inline" }, field("Tageslimit", limit, "höchstens so viele Mails pro Tag"), field("Postfach", mailbox, can("admin") ? "aus dem gesendet wird" : "dein eigenes Postfach")))),
   err, h("div", { class: "row", style: { marginTop: "16px" } }, save, previewBtn, h("a", { class: "btn ghost", href: id ? "#/mail/routinen/" + id : "#/mail/routinen" }, "Abbrechen")),
   h("div", { style: { marginTop: "16px" } }, previewBox));
+  drawKinds();
   return h("div", {}, pageHead(id ? "Routine bearbeiten" : "Neue Routine", r.explanation || "Erinnerung an alle, die auf eine gesendete Mail nicht geantwortet haben."), form);
 }
 
@@ -196,7 +223,9 @@ async function pageRoutineDetail(id) {
   const P = r.params;
   const mine = can("admin") || (ME.user.id === r.created_by && can("staff"));
   const previewBox = h("div", {});
-  const rules = [["Erinnert nach", P.days + " Tagen ohne Antwort"], ["Ältere ignoriert", "ab " + P.max_age_days + " Tagen"],
+  const rules = r.kind === "test_mail" ? [["Abstand", "alle " + P.every_minutes + " Minuten"], ["Stopp nach", P.max_mails + " Mails"],
+    ["Empfänger", "Testadresse aus den Einstellungen"], ["Postfach", r.mailbox], ["Tageslimit", r.daily_limit], ["Angelegt von", r.owner + ", " + fmtDate(r.created)]]
+    : [["Erinnert nach", P.days + " Tagen ohne Antwort"], ["Ältere ignoriert", "ab " + P.max_age_days + " Tagen"],
     ["Nur Domains", (P.only_domains || []).join(", ") || "alle"], ["Ausgeschlossen", [...(P.exclude_domains || []), ...(P.exclude_emails || [])].join(", ") || "–"],
     ["Betreff", [P.subject_contains ? "enthält „" + P.subject_contains + "“" : "", P.subject_excludes ? "nicht „" + P.subject_excludes + "“" : ""].filter(Boolean).join(", ") || "beliebig"],
     ["Postfach", r.mailbox], ["Tageslimit", r.daily_limit], ["Angelegt von", r.owner + ", " + fmtDate(r.created)]];

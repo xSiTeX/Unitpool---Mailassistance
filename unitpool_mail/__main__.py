@@ -1,6 +1,7 @@
 """Start: python -m unitpool_mail
 Prüfen der Microsoft-365-Anbindung (nur lesend): python -m unitpool_mail pruefen postfach@firma.de
-Entwickler-Zugang (Dev-ID) anlegen oder erneuern: python -m unitpool_mail dev-id "Name" email@firma.de [--datei pfad]"""
+Entwickler-Zugang (Dev-ID) anlegen oder erneuern: python -m unitpool_mail dev-id "Name" email@firma.de [--datei pfad]
+Persönliches Outlook-Postfach zum Testen anmelden: python -m unitpool_mail outlook-anmelden"""
 import sys
 
 from . import VERSION, auth, compose, config, db, engine, providers, web
@@ -73,6 +74,22 @@ def dev_id(args):
     return 0
 
 
+def outlook_login():
+    """Einmal anmelden (Gerätecode). Danach UNITPOOL_PROVIDER=outlook setzen und den Server neu starten."""
+    p = providers.OutlookProvider()
+    print("Anmeldung am persönlichen Outlook-Postfach (Datenordner: %s)" % config.DATA_DIR)
+    try:
+        account = p.device_login()
+    except providers.ProviderError as e:
+        print("  FEHLER – %s" % e)
+        return 1
+    print("  Angemeldet: %s" % (account or "Konto"))
+    print("  Das Erneuerungs-Token liegt in %s (gehört nie ins Repo)." % p.path)
+    if config.PROVIDER != "outlook":
+        print("  Jetzt UNITPOOL_PROVIDER=outlook in die .env schreiben und den Server neu starten.")
+    return 0
+
+
 def serve():
     db.init()
     compose.seed_templates()
@@ -104,6 +121,8 @@ def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in ("pruefen", "prüfen", "check"):
         return check(args[1:])
+    if args and args[0] in ("outlook-anmelden", "outlook-login"):
+        return outlook_login()
     if args and args[0] in ("dev-id", "entwickler"):
         return dev_id(args[1:])
     if args and args[0] in ("-h", "--help", "hilfe"):

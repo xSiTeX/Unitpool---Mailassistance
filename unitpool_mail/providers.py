@@ -5,6 +5,7 @@ Einheitliches Nachrichtenformat (dict):
   id, conversation_id, direction ("out"|"in"), from_email, from_name, to [(name, email)], subject, at, auto
 """
 import json
+import os
 import re
 import threading
 import time
@@ -200,28 +201,30 @@ class GraphProvider:
                 "subject": m.get("subject") or "", "at": from_iso(when) if when else 0,
                 "auto": is_auto(m.get("subject"))}
 
+    def _base(self, mailbox):
+        """Firmen-Zugang (App-Rechte) spricht jedes Postfach über /users/<adresse> an."""
+        return "/users/" + urllib.parse.quote(mailbox)
+
     def sent(self, mailbox, since, until):
-        mb = urllib.parse.quote(mailbox)
         flt = urllib.parse.quote("sentDateTime ge %s and sentDateTime le %s" % (iso(since), iso(until)))
-        path = ("/users/%s/mailFolders('sentitems')/messages?$filter=%s&$top=100&$orderby=sentDateTime desc"
-                "&$select=id,conversationId,subject,toRecipients,sentDateTime,from" % (mb, flt))
+        path = (self._base(mailbox) + "/mailFolders('sentitems')/messages?$filter=%s&$top=100&$orderby=sentDateTime desc"
+                "&$select=id,conversationId,subject,toRecipients,sentDateTime,from" % flt)
         return [self._msg(m, mailbox) for m in self._pages(path)]
 
     def thread(self, mailbox, conversation_id):
-        mb = urllib.parse.quote(mailbox)
         flt = urllib.parse.quote("conversationId eq '%s'" % conversation_id.replace("'", "''"))
-        path = ("/users/%s/messages?$filter=%s&$top=50"
-                "&$select=id,conversationId,subject,from,toRecipients,sentDateTime,receivedDateTime,isDraft" % (mb, flt))
+        path = (self._base(mailbox) + "/messages?$filter=%s&$top=50"
+                "&$select=id,conversationId,subject,from,toRecipients,sentDateTime,receivedDateTime,isDraft" % flt)
         msgs = [m for m in self._pages(path, 200) if not m.get("isDraft")]
         return sorted((self._msg(m, mailbox) for m in msgs), key=lambda m: m["at"])
 
     def _reply_draft(self, mailbox, message_id, mail):
         """Antwort im selben Verlauf: Outlook legt den Entwurf mit zitierter Originalmail an,
         unser Text kommt davor. Empfänger setzen wir selbst (Antwort auf eigene Mail ginge sonst an uns)."""
-        mb = urllib.parse.quote(mailbox)
-        d = self._call("POST", "/users/%s/messages/%s/createReply" % (mb, urllib.parse.quote(message_id)), {})
+        base = self._base(mailbox)
+        d = self._call("POST", "%s/messages/%s/createReply" % (base, urllib.parse.quote(message_id)), {})
         quoted = ((d.get("body") or {}).get("content") or "")
-        self._call("PATCH", "/users/%s/messages/%s" % (mb, urllib.parse.quote(d["id"])), {
+        self._call("PATCH", "%s/messages/%s" % (base, urllib.parse.quote(d["id"])), {
             "subject": mail["subject"],
             "body": {"contentType": "HTML", "content": merge_reply(mail["html"], quoted)},
             "toRecipients": [{"emailAddress": {"address": e, "name": n}} for n, e in mail["to"]]})
@@ -232,19 +235,18 @@ class GraphProvider:
 
     def send_reply(self, mailbox, message_id, mail, sender_name=""):
         did = self._reply_draft(mailbox, message_id, mail)
-        self._call("POST", "/users/%s/messages/%s/send" % (urllib.parse.quote(mailbox), urllib.parse.quote(did)))
+        self._call("POST", "%s/messages/%s/send" % (self._base(mailbox), urllib.parse.quote(did)))
         return did
 
     def probe(self, mailbox):
         """Nur lesend: Anmeldung und Zugriff auf 'Gesendete Elemente' eines Postfachs prüfen."""
         self._get_token()
-        r = self._call("GET", "/users/%s/mailFolders('sentitems')/messages?$top=1&$select=subject,sentDateTime"
-                       % urllib.parse.quote(mailbox))
+        r = self._call("GET", self._base(mailbox) + "/mailFolders('sentitems')/messages?$top=1&$select=subject,sentDateTime")
         items = r.get("value", [])
         return items[0] if items else None
 
     def send_new(self, mailbox, mail, sender_name=""):
-        self._call("POST", "/users/%s/sendMail" % urllib.parse.quote(mailbox), {
+        self._call("POST", self._base(mailbox) + "/sendMail", {
             "message": {"subject": mail["subject"], "body": {"contentType": "HTML", "content": mail["html"]},
                         "toRecipients": [{"emailAddress": {"address": e, "name": n}} for n, e in mail["to"]]},
             "saveToSentItems": True})
@@ -258,13 +260,131 @@ class GraphProvider:
             return False, str(e)
 
 
+# ---------------------------------------------------------------- Persönliches Outlook (Test)
+LOGIN = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
+OUTLOOK_SCOPES = ("offline_access https://graph.microsoft.com/Mail.ReadWrite "
+                  "https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read")
+
+
+def token_file():
+    return os.path.join(config.DATA_DIR, "outlook-anmeldung.json")
+
+
+class OutlookProvider(GraphProvider):
+    """Ein persönliches Outlook.com-Postfach (z. B. @outlook.de) zum Testen.
+    Gleiche Graph-Aufrufe wie der Firmen-Zugang, aber mit Anmeldung des Nutzers (Gerätecode)
+    und /me statt /users/<adresse>. Kein Passwort in der Software: Microsoft gibt ein
+    Erneuerungs-Token aus, das nur im Datenordner liegt (nie im Repo, nie in der Datenbank)."""
+    name = "outlook"
+    label = "Outlook.com (persönliches Postfach, Test)"
+
+    def __init__(self, client_id=None, path=None):
+        super().__init__()
+        self.client_id = client_id if client_id is not None else config.OUTLOOK_CLIENT_ID
+        self.path = path or token_file()
+
+    def _base(self, mailbox):
+        return "/me"
+
+    def _form(self, url, fields):
+        """POST an Microsoft-Anmeldung; gibt (HTTP-Status, Antwort) zurück, ohne bei 400 abzubrechen."""
+        data = urllib.parse.urlencode(fields).encode()
+        req = urllib.request.Request(url, data=data, method="POST",
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as e:
+            try:
+                return e.code, json.loads(e.read() or b"{}")
+            except ValueError:
+                return e.code, {}
+        except urllib.error.URLError as e:
+            raise ProviderError("Microsoft-Anmeldung nicht erreichbar: %s" % e.reason)
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self, data):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".neu"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, self.path)
+
+    def _store_tokens(self, r):
+        old = self._load()
+        self._save({"refresh_token": r.get("refresh_token") or old.get("refresh_token"),
+                    "account": old.get("account", ""), "saved": int(time.time())})
+        self._token, self._exp = r["access_token"], time.time() + int(r.get("expires_in", 3600))
+
+    def _get_token(self):
+        with self._lock:
+            if self._token and time.time() < self._exp - 120:
+                return self._token
+            if not self.client_id:
+                raise ProviderError("OUTLOOK_CLIENT_ID fehlt (.env). Siehe ANLEITUNG-OUTLOOK-TEST.md.")
+            rt = self._load().get("refresh_token")
+            if not rt:
+                raise ProviderError("Noch nicht angemeldet: python -m unitpool_mail outlook-anmelden")
+            code, r = self._form(LOGIN + "/token", {"client_id": self.client_id, "grant_type": "refresh_token",
+                                                    "refresh_token": rt, "scope": OUTLOOK_SCOPES})
+            if code != 200 or "access_token" not in r:
+                raise ProviderError("Outlook-Anmeldung abgelaufen oder widerrufen (%s). Neu anmelden: "
+                                    "python -m unitpool_mail outlook-anmelden" % (r.get("error") or code))
+            self._store_tokens(r)
+            return self._token
+
+    def device_login(self, show=print, wait=time.sleep):
+        """Anmeldung mit Gerätecode: Nutzer öffnet die Microsoft-Seite und gibt den Code ein."""
+        if not self.client_id:
+            raise ProviderError("OUTLOOK_CLIENT_ID fehlt (.env). Siehe ANLEITUNG-OUTLOOK-TEST.md.")
+        code, d = self._form(LOGIN + "/devicecode", {"client_id": self.client_id, "scope": OUTLOOK_SCOPES})
+        if code != 200:
+            raise ProviderError("Microsoft lehnt die Anmeldung ab: %s %s" % (
+                d.get("error") or code, (d.get("error_description") or "")[:200]))
+        show(d.get("message") or "Öffne %s und gib den Code %s ein." % (d["verification_uri"], d["user_code"]))
+        interval, deadline = int(d.get("interval") or 5), time.time() + int(d.get("expires_in") or 900)
+        while time.time() < deadline:
+            wait(interval)
+            code, r = self._form(LOGIN + "/token", {"client_id": self.client_id, "device_code": d["device_code"],
+                                                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+            err = r.get("error")
+            if code == 200 and "access_token" in r:
+                self._store_tokens(r)
+                me = self._call("GET", "/me?$select=mail,userPrincipalName,displayName")
+                account = (me.get("mail") or me.get("userPrincipalName") or "").lower()
+                self._save(dict(self._load(), account=account))
+                return account
+            if err == "slow_down":
+                interval += 5
+            elif err != "authorization_pending":
+                raise ProviderError("Anmeldung nicht abgeschlossen: %s" % (err or code))
+        raise ProviderError("Zeit abgelaufen. Bitte neu starten.")
+
+    def account(self):
+        return self._load().get("account", "")
+
+    def check(self):
+        try:
+            self._get_token()
+            return True, "Outlook-Anmeldung klappt (%s)." % (self.account() or "Konto")
+        except ProviderError as e:
+            return False, str(e)
+
+
 _provider = None
 
 
 def get():
     global _provider
     if _provider is None:
-        _provider = GraphProvider() if config.PROVIDER == "graph" else DemoProvider()
+        _provider = {"graph": GraphProvider, "outlook": OutlookProvider}.get(config.PROVIDER, DemoProvider)()
     return _provider
 
 

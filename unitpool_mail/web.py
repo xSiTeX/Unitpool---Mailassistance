@@ -696,7 +696,7 @@ def routines(h, user, b, q):
         r["running"] = r["id"] in engine._running
         out.append(r)
     return {"routines": out, "modes": engine.MODES, "kinds": engine.KINDS,
-            "defaults": {"params": engine.DEFAULT_PARAMS, "daily_limit": 20, "mailbox": user.get("mailbox")}}
+            "defaults": {"params": engine.DEFAULT_PARAMS, "test": engine.TEST_DEFAULTS, "daily_limit": 20, "mailbox": user.get("mailbox")}}
 
 
 @route("GET", r"/api/routines/(\d+)", "viewer")
@@ -743,7 +743,9 @@ def routine_preview(h, user, b, q, rid):
 @route("POST", "/api/routines/preview", "staff")
 def routine_preview_draft(h, user, b, q):
     """Vorschau für ein noch nicht gespeichertes Formular."""
-    r = {"params": engine.clean_params(b.get("params")), "template_id": b.get("template_id"),
+    test = b.get("kind") == "test_mail"
+    r = {"kind": b.get("kind") or "no_reply", "template_id": b.get("template_id"),
+         "params": engine.clean_test_params(b.get("params")) if test else engine.clean_params(b.get("params")),
          "mailbox": (b.get("mailbox") or user.get("mailbox") or user["email"]).lower()}
     if not db.one("SELECT id FROM templates WHERE id=?", (r["template_id"],)):
         raise ApiError("Bitte eine Vorlage wählen.")
