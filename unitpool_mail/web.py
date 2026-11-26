@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 from urllib.parse import quote, unquote
 
-from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, db, engine, providers, smart
+from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, db, engine, providers, recruit, smart
 
 COOKIE = "up_session"
 SETUP_TOKEN = None
@@ -62,8 +62,18 @@ def body_str(b, key, maxlen=20000):
 def chat_call(fn, *a):
     try:
         return fn(*a)
-    except (chat.ChatError, calendar_.CalendarError) as e:
+    except (chat.ChatError, calendar_.CalendarError, recruit.RecruitError) as e:
         raise ApiError(str(e), e.code)
+
+
+@route("GET", "/api/rc/search", "viewer")
+def rc_search(h, user, b, q):
+    """Schnellsuche über Kandidaten, Aufträge und Kunden."""
+    term = qs(q, "q")[:100]
+    if len(term.strip()) < 2:
+        return {"candidates": [], "jobs": [], "companies": []}
+    return {"candidates": recruit.search_candidates(term, limit=8), "jobs": recruit.jobs(term, "alle")[:6],
+            "companies": recruit.companies(term)[:6]}
 
 
 @route("GET", "/api/hub", "viewer")
@@ -180,6 +190,169 @@ def cal_check(h, user, b, q):
         return {"conflicts": [], "free": []}
     ex = b.get("exclude")
     return _check(user, b.get("people"), start, end, int(ex) if str(ex or "").isdigit() else None)
+
+
+# ================================================================ Recruiting-Datenbank
+def qs(q, key, default=""):
+    return (q.get(key) or [default])[0]
+
+
+@route("GET", "/api/rc/meta", "viewer")
+def rc_meta(h, user, b, q):
+    return recruit.meta()
+
+
+@route("GET", "/api/rc/overview", "viewer")
+def rc_overview(h, user, b, q):
+    return recruit.overview()
+
+
+@route("GET", "/api/rc/candidates", "viewer")
+def rc_candidates(h, user, b, q):
+    owner = qs(q, "owner")
+    return {"candidates": recruit.search_candidates(qs(q, "q")[:200], qs(q, "status"), qs(q, "skill")[:60], qs(q, "city")[:60],
+                                                    int(owner) if owner.isdigit() else None, sort=qs(q, "sort", "updated"))}
+
+
+@route("POST", "/api/rc/candidates", "viewer")
+def rc_candidate_new(h, user, b, q):
+    return chat_call(recruit.save_candidate, user, b, None, bool(b.get("force")))
+
+
+@route("GET", r"/api/rc/candidates/(\d+)", "viewer")
+def rc_candidate(h, user, b, q, cid):
+    return chat_call(recruit.candidate_detail, cid)
+
+
+@route("PUT", r"/api/rc/candidates/(\d+)", "viewer")
+def rc_candidate_save(h, user, b, q, cid):
+    return chat_call(recruit.save_candidate, user, b, cid, bool(b.get("force")))
+
+
+@route("DELETE", r"/api/rc/candidates/(\d+)", "admin")
+def rc_candidate_delete(h, user, b, q, cid):
+    return {"name": chat_call(recruit.delete_candidate, user, cid)}
+
+
+@route("GET", r"/api/rc/candidates/(\d+)/export", "staff")
+def rc_candidate_export(h, user, b, q, cid):
+    data = chat_call(recruit.export_candidate, cid).encode("utf-8")
+    db.audit(user, "Kandidaten-Auskunft exportiert", "#%d" % cid)
+    return FileResponse(data, "application/json", "kandidat-%d-auskunft.json" % cid)
+
+
+@route("GET", "/api/rc/companies", "viewer")
+def rc_companies(h, user, b, q):
+    return {"companies": recruit.companies(qs(q, "q")[:100], qs(q, "status"))}
+
+
+@route("POST", "/api/rc/companies", "viewer")
+def rc_company_new(h, user, b, q):
+    return chat_call(recruit.save_company, user, b)
+
+
+@route("GET", r"/api/rc/companies/(\d+)", "viewer")
+def rc_company(h, user, b, q, cid):
+    return chat_call(recruit.company_detail, cid)
+
+
+@route("PUT", r"/api/rc/companies/(\d+)", "viewer")
+def rc_company_save(h, user, b, q, cid):
+    return chat_call(recruit.save_company, user, b, cid)
+
+
+@route("DELETE", r"/api/rc/companies/(\d+)", "admin")
+def rc_company_delete(h, user, b, q, cid):
+    chat_call(recruit.delete_company, user, cid)
+    return {"ok": True}
+
+
+@route("POST", "/api/rc/contacts", "viewer")
+def rc_contact_new(h, user, b, q):
+    return chat_call(recruit.save_contact, user, b)
+
+
+@route("PUT", r"/api/rc/contacts/(\d+)", "viewer")
+def rc_contact_save(h, user, b, q, kid):
+    return chat_call(recruit.save_contact, user, b, kid)
+
+
+@route("DELETE", r"/api/rc/contacts/(\d+)", "viewer")
+def rc_contact_delete(h, user, b, q, kid):
+    chat_call(recruit.delete_contact, user, kid)
+    return {"ok": True}
+
+
+@route("GET", "/api/rc/jobs", "viewer")
+def rc_jobs(h, user, b, q):
+    company = qs(q, "company")
+    return {"jobs": recruit.jobs(qs(q, "q")[:100], qs(q, "status", "offen"), int(company) if company.isdigit() else None)}
+
+
+@route("POST", "/api/rc/jobs", "viewer")
+def rc_job_new(h, user, b, q):
+    return chat_call(recruit.save_job, user, b)
+
+
+@route("GET", r"/api/rc/jobs/(\d+)", "viewer")
+def rc_job(h, user, b, q, jid):
+    return chat_call(recruit.job_detail, jid)
+
+
+@route("PUT", r"/api/rc/jobs/(\d+)", "viewer")
+def rc_job_save(h, user, b, q, jid):
+    return chat_call(recruit.save_job, user, b, jid)
+
+
+@route("DELETE", r"/api/rc/jobs/(\d+)", "admin")
+def rc_job_delete(h, user, b, q, jid):
+    chat_call(recruit.delete_job, user, jid)
+    return {"ok": True}
+
+
+@route("POST", r"/api/rc/jobs/(\d+)/pipeline", "viewer")
+def rc_stage(h, user, b, q, jid):
+    try:
+        cand = int(b.get("candidate_id"))
+    except (TypeError, ValueError):
+        raise ApiError("Kandidat fehlt.")
+    return chat_call(recruit.set_stage, user, jid, cand, body_str(b, "stage", 20), body_str(b, "note", 500))
+
+
+@route("DELETE", r"/api/rc/jobs/(\d+)/pipeline/(\d+)", "viewer")
+def rc_stage_remove(h, user, b, q, jid, cid):
+    chat_call(recruit.remove_from_pipeline, user, jid, cid)
+    return {"ok": True}
+
+
+@route("POST", "/api/rc/notes", "viewer")
+def rc_note(h, user, b, q):
+    try:
+        eid = int(b.get("id"))
+    except (TypeError, ValueError):
+        raise ApiError("Eintrag fehlt.")
+    chat_call(recruit.add_note, user, body_str(b, "entity", 20), eid, body_str(b, "kind", 20), body_str(b, "text", 4000))
+    return {"activities": recruit.activities(body_str(b, "entity", 20), eid)}
+
+
+@route("POST", r"/api/rc/files/(kandidat|kunde|auftrag)/(\d+)", "viewer")
+def rc_upload(h, user, b, q, entity, eid):
+    if "_raw" not in b:
+        raise ApiError("Datei fehlt.")
+    return chat_call(recruit.upload, user, entity, eid, b.get("_name"), b["_raw"])
+
+
+@route("GET", r"/api/rc/files/(\d+)", "viewer")
+def rc_file(h, user, b, q, fid):
+    f, data = chat_call(recruit.get_file, fid)
+    inline = f["ctype"] in chat.INLINE_TYPES and qs(q, "inline") == "1"
+    return FileResponse(data, f["ctype"] if inline else "application/octet-stream", f["name"], inline)
+
+
+@route("DELETE", r"/api/rc/files/(\d+)", "viewer")
+def rc_file_delete(h, user, b, q, fid):
+    chat_call(recruit.delete_file, user, fid)
+    return {"ok": True}
 
 
 # ================================================================ Benachrichtigungen

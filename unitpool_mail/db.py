@@ -110,9 +110,10 @@ def init(path=None):
             c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (k, v))
     finally:
         c.close()
-    from . import calendar_, chat   # Chat-Tabellen, Kanal #allgemein, Kalender
+    from . import calendar_, chat, recruit   # Chat, Kalender, Recruiting-Datenbank
     chat.init()
     calendar_.init()
+    recruit.init()
 
 
 def connect():

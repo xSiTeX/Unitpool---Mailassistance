@@ -90,7 +90,9 @@ class RemindAgentTests(Base):
         self.assertIn("Fehler", agent.run(self.ben, "termin_anlegen", {"titel": "x", "beginn": "2026-12-01 10:00"}))   # Leser
         self.assertIn("Fehler", agent.run(self.admin, "termin_anlegen", {"titel": "x", "beginn": "morgen"}))
         self.assertIn("Freie Zeiten", agent.run(self.admin, "freie_zeit_finden", {"teilnehmer": ["Lisa"], "dauer_minuten": 30}))
-        self.assertEqual({t["name"] for t in agent.TOOLS} - set(agent.READ_ONLY) - {"termin_anlegen", "termin_aendern", "abgleich_mit_kollege", "chat_nachricht"}, set())
+        # Wächter: jedes schreibende Werkzeug ist hier bewusst freigegeben, keins davon löscht oder verschickt Mails
+        writers = {"termin_anlegen", "termin_aendern", "abgleich_mit_kollege", "chat_nachricht", "kandidat_anlegen", "kandidat_phase_setzen", "recruiting_notiz"}
+        self.assertEqual({t["name"] for t in agent.TOOLS} - set(agent.READ_ONLY) - writers, set())
 
     def test_background_agreement(self):
         chat_before = len(chat.messages(self.lisa, chat.claude_channel(self.lisa))["messages"])

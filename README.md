@@ -7,7 +7,7 @@ Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Z
    - Kanäle für alle und Gruppen nur für ausgewählte Mitglieder.
    - Direktnachrichten und Dateien ablegen (bis 25 MB, per Büroklammer oder Ziehen ins Fenster).
    - Ein privater Chat mit Claude; mit `@claude` holt man Claude in jeden Kanal. Claude sieht dabei nur Zahlen und Routinen-Namen aus dem Mail-Assistant, versendet und speichert nichts.
-3. **Datenbank:** Platz ist reserviert. Wie sie aussieht, wird noch festgelegt.
+3. **Datenbank (Recruiting, ähnlich Starhunter):** Kandidaten mit Skills, Gehaltswunsch, Kündigungsfrist, Quelle, Dokumenten und Verlauf; Kunden mit Ansprechpartnern; Suchaufträge mit Pipeline (identifiziert bis platziert), Matching passender Kandidaten, Dubletten-Prüfung, Suche und Filter, Interview direkt in den Kalender, Datenschutz (Einwilligung bis, Auskunft als Datei, endgültiges Löschen nur durch Admins). Claude kann Kandidaten suchen und anlegen (z. B. aus einem eingefügten Lebenslauf), Matching zeigen, Phasen setzen und Notizen eintragen.
 4. **Kalender:**
    - Termine für sich selbst und für Kollegen, zum Beispiel Kundengespräche.
    - Wochen- und Monatsansicht, Filter nach Person.
@@ -15,7 +15,7 @@ Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Z
 
 Dazu kommt die **Verwaltung** mit Team und Zugangs-IDs, Protokoll und Einstellungen.
 
-Version 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
+Version 0.10: Recruiting-Datenbank. Vorher 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
 
 Dateien aus dem Chat liegen im Datenordner unter `files/` mit Zufallsnamen. Heruntergeladen werden sie immer als Anhang, nur Bilder (PNG, JPEG, GIF, WebP) zeigt der Browser direkt an. Wer den Chat nicht sieht, bekommt auch die Datei nicht.
 
