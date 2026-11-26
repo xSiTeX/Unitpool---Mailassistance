@@ -91,7 +91,8 @@ class RemindAgentTests(Base):
         self.assertIn("Fehler", agent.run(self.admin, "termin_anlegen", {"titel": "x", "beginn": "morgen"}))
         self.assertIn("Freie Zeiten", agent.run(self.admin, "freie_zeit_finden", {"teilnehmer": ["Lisa"], "dauer_minuten": 30}))
         # Wächter: jedes schreibende Werkzeug ist hier bewusst freigegeben, keins davon löscht oder verschickt Mails
-        writers = {"termin_anlegen", "termin_aendern", "abgleich_mit_kollege", "chat_nachricht", "kandidat_anlegen", "kandidat_phase_setzen", "recruiting_notiz", "routine_bauen"}
+        writers = {"termin_anlegen", "termin_aendern", "abgleich_mit_kollege", "chat_nachricht", "kandidat_anlegen", "kandidat_phase_setzen", "recruiting_notiz", "routine_bauen",
+                   "claude_entwurf", "claude_aufgabe_ueberspringen"}   # Text einsetzen (Freigabe/Entwurf) bzw. Platzhalter verwerfen
         self.assertEqual({t["name"] for t in agent.TOOLS} - set(agent.READ_ONLY) - writers, set())
 
     def test_background_agreement(self):

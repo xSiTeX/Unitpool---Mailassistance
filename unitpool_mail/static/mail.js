@@ -150,10 +150,32 @@ async function pageRoutineForm(id) {
     if (v.art === "adressen") {
       parts.push(field("Adressen", h("textarea", { placeholder: "eine pro Zeile oder mit Komma", oninput: (e) => { v.adressen = e.target.value; } }, Array.isArray(v.adressen) ? v.adressen.join("\n") : (v.adressen || ""))));
     } else if (v.art === "postfach") {
-      parts.push(h("label", { class: "check" }, h("input", { type: "checkbox", checked: v.nur_ohne_antwort !== false, onchange: (e) => { v.nur_ohne_antwort = e.target.checked; } }),
-        h("span", {}, "Nur wer nicht geantwortet hat (stoppt, sobald jemand antwortet)")),
-      h("div", { class: "inline" }, field("Mails der letzten (Tage)", num(v.max_alter_tage, (x) => { v.max_alter_tage = x; }, { min: 1, max: 730 })),
-        field("Nur wenn der Betreff enthält", txt(v.betreff_enthaelt, (x) => { v.betreff_enthaelt = x; }, { placeholder: "z. B. Angebot" }))),
+      const phr = (val, set, ph) => h("textarea", { rows: 3, placeholder: ph, oninput: (e) => set(e.target.value.split("\n").map((x) => x.trim()).filter(Boolean)) },
+        Array.isArray(val) ? val.join("\n") : (val || ""));
+      const check = (on, label, set, hint) => h("label", { class: "check" }, h("input", { type: "checkbox", checked: on, onchange: (e) => set(e.target.checked) }),
+        h("span", {}, label, hint ? tip(hint) : null));
+      const z = v.zaehlen || { stichworte: [], max: 2 };
+      const setZ = () => { v.zaehlen = z.stichworte.length ? { stichworte: z.stichworte, max: z.max || 2 } : null; };
+      parts.push(
+        h("div", { class: "inline" }, field("Mails der letzten (Tage)", num(v.max_alter_tage, (x) => { v.max_alter_tage = x; }, { min: 1, max: 730 })),
+          field("Nur wenn der Betreff enthält", txt(v.betreff_enthaelt, (x) => { v.betreff_enthaelt = x; }, { placeholder: "z. B. Angebot" }))),
+        field("Nur Mails, die eines davon enthalten", phr(v.text_enthaelt, (x) => { v.text_enthaelt = x; }, "eine Formulierung pro Zeile, z. B.\nVielen Dank für die Zusendung Ihrer Unterlagen"),
+          "Sucht im Betreff und im eigenen Text der Mail (ohne Zitate). Leer = alle gesendeten Mails. Mit Formulierungen zählt die jüngste passende Mail im Verlauf."),
+        field("Nicht, wenn die Mail eines davon enthält", phr(v.text_nicht, (x) => { v.text_nicht = x; }, "z. B. schönes Wochenende"),
+          "Für Abschlussmails, auf die keine Antwort kommt, oder für Fälle, die eine andere Routine übernimmt."),
+        h("div", { class: "stack-s" },
+          check(v.nur_ohne_antwort !== false, "Stopp, sobald jemand im Verlauf antwortet", (x) => { v.nur_ohne_antwort = x; },
+            "Ausschalten, wenn z. B. ein „Danke“ des Kandidaten den Zwischenstand nicht verhindern soll."),
+          check(!!v.antwort_firma, "Auch Mails von Kollegen derselben Firma zählen als Antwort", (x) => { v.antwort_firma = x; },
+            "Gilt für Firmenadressen, nicht für gmail, web.de und Co. Ist das Thema nicht eindeutig, kommt der Fall unter „Bitte selbst prüfen“."),
+          check(!!v.antwort_betreff, "Auch Mails zum selben Betreff außerhalb des Verlaufs zählen", (x) => { v.antwort_betreff = x; }),
+          check(v.stopp_wenn_nachgefasst !== false, "Überspringen, wenn ich im Verlauf schon selbst wieder geschrieben habe", (x) => { v.stopp_wenn_nachgefasst = x; }),
+          check(v.entwurf_da_ueberspringen !== false, "Überspringen, wenn im Verlauf schon ein Entwurf liegt", (x) => { v.entwurf_da_ueberspringen = x; }),
+          check(!!v.einmal_pro_verlauf, "Verlauf auslassen, wenn ihn schon eine andere Routine bedient", (x) => { v.einmal_pro_verlauf = x; })),
+        h("div", { class: "inline", style: { marginTop: "12px" } },
+          field("Höchstens so viele solche Mails im Verlauf", num(z.max, (x) => { z.max = x; setZ(); }, { min: 1, max: 50 }),
+            "Ab dieser Zahl kein Entwurf mehr, sondern „Bitte selbst prüfen“. Zum Beispiel höchstens 2 Zwischenstände ohne Rückmeldung."),
+          field("…erkannt an (eine Formulierung pro Zeile)", phr(z.stichworte, (x) => { z.stichworte = x; setZ(); }, "z. B. kurzer Zwischenstand"))),
       h("details", {}, h("summary", { class: "small muted" }, "Weitere Filter"),
         h("div", { class: "inline", style: { marginTop: "10px" } }, field("Nicht, wenn der Betreff enthält", txt(v.betreff_nicht, (x) => { v.betreff_nicht = x; })),
           field("Nur diese Domains", txt((v.nur_domains || []).join(", "), (x) => { v.nur_domains = x; }, { placeholder: "leer = alle" }))),
@@ -174,13 +196,31 @@ async function pageRoutineForm(id) {
   const stageBox = h("div", {});
   const refText = () => ({ postfach: "nach der gesendeten Mail", recruiting: "nach Beginn der Phase", adressen: "nach der Freigabe" })[P.wen.art];
   const drawStages = () => {
-    const rows = P.stufen.map((s, i) => h("div", { class: "row", style: { marginBottom: "8px", flexWrap: "wrap" } },
-      h("b", { style: { width: "64px" } }, "Stufe " + (i + 1)),
-      num(s.nach_tagen ?? 0, (x) => { s.nach_tagen = x || 0; }, { min: 0, style: { width: "80px" }, "aria-label": "Tage" }), h("span", { class: "small muted" }, "Tage " + refText()),
-      sel(s.vorlage_id || "", [...(s.vorlage_id ? [] : [["", "Vorlage wählen …"]]), ...ts.templates.map((t) => [t.id, t.name])], (x) => { s.vorlage_id = x ? Number(x) : null; }),
-      P.stufen.length > 1 ? iconBtn("x", "Stufe entfernen", () => { P.stufen.splice(i, 1); drawStages(); }) : null));
+    const rows = P.stufen.map((s, i) => {
+      const claude = typeof s.anweisung === "string";
+      const refs = [["versand", "Tage " + refText()], ...(P.wen.art === "postfach" ? [["termin", "Tage ab Termin in der Mail"]] : [])];
+      if (s.bezug === "termin" && P.wen.art !== "postfach") s.bezug = "versand";
+      return h("div", { class: "stage-row" },
+        h("div", { class: "row", style: { flexWrap: "wrap" } },
+          h("b", { style: { width: "64px" } }, "Stufe " + (i + 1)),
+          num(s.nach_tagen ?? 0, (x) => { s.nach_tagen = x || 0; }, { min: s.bezug === "termin" ? -60 : 0, style: { width: "80px" }, "aria-label": "Tage" }),
+          sel(s.bezug || "versand", refs, (x) => { s.bezug = x; if (x === "termin" && !s.uhrzeit) s.uhrzeit = "07:45"; drawStages(); }),
+          h("span", { class: "small muted" }, "um"),
+          h("input", { type: "time", value: s.uhrzeit || "", style: { width: "120px" }, "aria-label": "Uhrzeit", oninput: (e) => { s.uhrzeit = e.target.value; } }),
+          tip("Leer = sobald fällig. Mit Uhrzeit: am fälligen Tag ab dieser Zeit. „Ab Termin in der Mail“ liest das Datum aus der Mail (z. B. Interviewtag); 0 = am Termintag, -1 = am Tag davor. Ist das Datum nicht eindeutig, kommt der Fall unter „Bitte selbst prüfen“."),
+          P.stufen.length > 1 ? iconBtn("x", "Stufe entfernen", () => { P.stufen.splice(i, 1); drawStages(); }) : null),
+        h("div", { class: "row", style: { flexWrap: "wrap", marginTop: "6px", paddingLeft: "72px" } },
+          sel(claude ? "claude" : "vorlage", [["vorlage", "Text aus Vorlage"], ["claude", "Text schreibt Claude"]], (x) => {
+            if (x === "claude") { s.anweisung = s.anweisung || ""; delete s.vorlage_id; } else { delete s.anweisung; } drawStages(); }),
+          claude ? null : sel(s.vorlage_id || "", [...(s.vorlage_id ? [] : [["", "Vorlage wählen …"]]), ...ts.templates.map((t) => [t.id, t.name])], (x) => { s.vorlage_id = x ? Number(x) : null; })),
+        claude ? h("div", { style: { paddingLeft: "72px", marginTop: "6px" } },
+          h("textarea", { rows: 3, placeholder: "Anweisung an Claude, z. B. „Freundlich erinnern, konkret am Thema, 3 bis 5 Sätze, mit offener Frage am Ende.“",
+            "aria-label": "Anweisung an Claude", oninput: (e) => { s.anweisung = e.target.value; } }, s.anweisung || ""),
+          h("p", { class: "small muted", style: { margin: "4px 0 0" } }, "Claude schreibt den Text je Fall in deiner Claude-App.",
+            tip("Die Routine legt die Fälle an. Dein Claude holt sie mit „claude_aufgaben“ ab, liest den Verlauf und schreibt nur den Hauptteil. Anrede, Gruß, Signatur und DIN 5008 setzt die Software. Die Mail wartet danach auf Freigabe oder liegt als Entwurf in Outlook, automatisch gesendet wird sie nie."))) : null);
+    });
     stageBox.replaceChildren(...rows,
-      h("div", { class: "row" }, h("button", { type: "button", class: "btn sm", onclick: () => { const last = P.stufen[P.stufen.length - 1]; P.stufen.push({ nach_tagen: (last ? last.nach_tagen : 0) + 7, vorlage_id: last ? last.vorlage_id : null }); drawStages(); } }, icon("plus"), "Stufe hinzufügen"),
+      h("div", { class: "row" }, h("button", { type: "button", class: "btn sm", onclick: () => { const last = P.stufen[P.stufen.length - 1]; P.stufen.push({ nach_tagen: (last ? last.nach_tagen : 0) + 7, bezug: last ? last.bezug : "versand", uhrzeit: last ? last.uhrzeit : "", vorlage_id: last ? last.vorlage_id : null }); drawStages(); } }, icon("plus"), "Stufe hinzufügen"),
         h("a", { class: "small", href: "#/mail/vorlagen" }, "Texte ansehen und bearbeiten")),
       h("label", { class: "check", style: { marginTop: "10px" } }, h("input", { type: "checkbox", checked: !!P.wiederholen, onchange: (e) => { P.wiederholen = e.target.checked; } }),
         h("span", {}, "Letzte Stufe bei jedem Lauf erneut senden (braucht einen Stopp)")));
@@ -304,7 +344,7 @@ async function pageRoutineDetail(id) {
 async function pageOutbox() {
   const status = new URLSearchParams(location.hash.split("?")[1] || "").get("status") || "pending";
   const d = await api("GET", "/api/outbox?status=" + status);
-  const tabs = [["pending", "Wartend"], ["sent", "Gesendet"], ["draft", "Entwürfe"], ["error", "Fehler"], ["discarded", "Verworfen"]];
+  const tabs = [["pending", "Wartend"], ["claude", "Wartet auf Claude"], ["sent", "Gesendet"], ["draft", "Entwürfe"], ["error", "Fehler"], ["discarded", "Verworfen"]];
   const chosen = new Set();
   const countLbl = h("span", { class: "small muted" }, "");
   const bulk = (action) => async () => {
@@ -387,7 +427,7 @@ async function pageTemplates() {
 
 async function pageTemplateForm(id) {
   const d = await api("GET", "/api/templates");
-  const t = id ? d.templates.find((x) => x.id === id) : { name: "", subject: "Erinnerung: {{betreff}}", salutation: "", body: "", closing: "" };
+  const t = id ? d.templates.find((x) => x.id === id) : { name: "", subject: "", salutation: "", body: "", body_du: "", closing: "" };
   if (!t) throw new Error("Vorlage nicht gefunden.");
   const ro = !can("staff");
   const name = h("input", { type: "text", value: t.name, required: true, disabled: ro });
@@ -395,9 +435,12 @@ async function pageTemplateForm(id) {
   const salutation = h("input", { type: "text", value: t.salutation || "", placeholder: "leer = automatisch (Kontakt, sonst „Guten Tag Vorname Nachname,“)", disabled: ro });
   const body = h("textarea", { style: { minHeight: "220px" }, disabled: ro }, t.body);
   body.value = t.body;
-  const closing = h("input", { type: "text", value: t.closing || "", placeholder: "leer = Gruß aus den Einstellungen", disabled: ro });
+  const bodyDu = h("textarea", { style: { minHeight: "120px" }, disabled: ro, placeholder: "leer = es gibt nur die Sie-Form" });
+  bodyDu.value = t.body_du || "";
+  const closing = h("input", { type: "text", value: t.closing || "", placeholder: "leer = Gruß aus „Meine Mails“", disabled: ro });
+  const duBox = h("input", { type: "checkbox" });
   let last = body;
-  [subject, salutation, body, closing].forEach((el) => el.addEventListener("focus", () => { last = el; }));
+  [subject, salutation, body, bodyDu, closing].forEach((el) => el.addEventListener("focus", () => { last = el; }));
   const chips = h("div", { class: "chips" }, Object.entries(d.fields).map(([k, desc]) => h("button", { type: "button", class: "chip", title: desc, disabled: ro,
     onclick: () => { const v = "{{" + k + "}}"; const s = last.selectionStart ?? last.value.length; last.value = last.value.slice(0, s) + v + last.value.slice(last.selectionEnd ?? s); last.focus(); last.selectionStart = last.selectionEnd = s + v.length; refresh(); } }, "{{" + k + "}}")));
   const prev = h("div", {});
@@ -406,27 +449,29 @@ async function pageTemplateForm(id) {
     clearTimeout(timer);
     timer = setTimeout(async () => {
       try {
-        const r = await api("POST", "/api/templates/preview", { subject: subject.value, salutation: salutation.value, body: body.value, closing: closing.value });
+        const r = await api("POST", "/api/templates/preview", { subject: subject.value || "AW: Angebot Lagerfläche Halle 3", salutation: salutation.value, body: body.value, body_du: bodyDu.value, closing: closing.value, du: duBox.checked });
         prev.replaceChildren(mailPreview(Object.assign({ to_label: "Anna Becker <anna.becker@example.com> (Beispiel)" }, r)),
           r.fixes.length || r.warnings.length ? h("ul", { class: "notes" }, [...r.fixes, ...r.warnings].map((f) => h("li", {}, f))) : h("p", { class: "small muted", style: { marginTop: "8px" } }, "Norm-Prüfung ohne Befund."));
       } catch (e) { prev.replaceChildren(h("div", { class: "err" }, e.message)); }
     }, 350);
   };
-  [subject, salutation, body, closing].forEach((el) => el.addEventListener("input", refresh));
+  [subject, salutation, body, bodyDu, closing].forEach((el) => el.addEventListener("input", refresh));
+  duBox.addEventListener("change", refresh);
   refresh();
   const err = h("div", { class: "err", role: "alert" });
   const form = h("form", {
     onsubmit: async (e) => {
       e.preventDefault(); err.textContent = "";
       try {
-        await api(id ? "PUT" : "POST", id ? "/api/templates/" + id : "/api/templates", { name: name.value, subject: subject.value, salutation: salutation.value, body: body.value, closing: closing.value });
+        await api(id ? "PUT" : "POST", id ? "/api/templates/" + id : "/api/templates", { name: name.value, subject: subject.value, salutation: salutation.value, body: body.value, body_du: bodyDu.value, closing: closing.value });
         toast("Vorlage gespeichert"); location.hash = "#/mail/vorlagen";
       } catch (ex) { err.textContent = ex.message; }
     },
-  }, field("Name", name), field("Betreff", subject), field("Anrede", salutation),
+  }, field("Name", name), field("Betreff", subject, "Leer = Antwort im selben Verlauf mit „AW: …“, so wie in Outlook."), field("Anrede", salutation, "Leer = automatisch: aus den Kontakten, sonst „Guten Tag Vorname Nachname,“. Bei Du-Form „Hallo Vorname,“."),
   h("div", { class: "f" }, h("span", { style: { display: "block", fontWeight: 580, fontSize: "13px", marginBottom: "5px" } }, "Text"), body,
     h("small", { class: "muted", style: { display: "block", marginTop: "4px" } }, "Ohne Anrede, Gruß und Unterschrift. Platzhalter einfügen:"), chips),
-  field("Gruß", closing), err,
+  field("Text in Du-Form (optional)", bodyDu, "Wird genommen, wenn der Kontakt auf „du“ steht oder im Verlauf geduzt wurde."),
+  field("Gruß", closing), h("label", { class: "check" }, duBox, h("span", {}, "Vorschau in Du-Form")), err,
   ro ? null : h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),
     h("a", { class: "btn ghost", href: "#/mail/vorlagen" }, "Abbrechen"),
     id && !t.used_by ? h("button", { type: "button", class: "btn danger", onclick: async () => { if (!(await confirmDanger("Vorlage „" + t.name + "“ löschen?", "Die Vorlage wird von keiner Routine benutzt. Das lässt sich nicht rückgängig machen.", "Vorlage löschen"))) return; await act(() => api("DELETE", "/api/templates/" + id), "Gelöscht"); location.hash = "#/mail/vorlagen"; } }, "Löschen") : null));

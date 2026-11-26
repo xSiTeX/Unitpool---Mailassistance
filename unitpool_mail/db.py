@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS demo_messages(
   id TEXT PRIMARY KEY, mailbox TEXT, conversation_id TEXT, direction TEXT, from_email TEXT,
   from_name TEXT, to_json TEXT, subject TEXT, at INTEGER, auto INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS mail_prefs(user_id INTEGER PRIMARY KEY, data TEXT NOT NULL);
 """
 
 DEFAULT_SETTINGS = {
@@ -63,6 +64,7 @@ DEFAULT_SETTINGS = {
     "font": "Calibri",
     "font_size": "11pt",
     "closing": "Freundliche Grüße",
+    "salutation_style": "sehr_geehrt",   # sehr_geehrt: „Sehr geehrte Frau …“, guten_tag: „Guten Tag Frau …“
     "signature": "",
     "digest_to": "",             # Tageszusammenfassung an diese Adresse(n), leer = aus
     "digest_time": "07:30",
@@ -106,6 +108,9 @@ def init(path=None):
             if col not in cols:   # Nachrüsten für bestehende Datenbanken
                 c.execute("ALTER TABLE users ADD COLUMN %s %s" % (col, typ))
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_access ON users(access_hash)")
+        for table, col, typ in (("templates", "body_du", "TEXT"), ("demo_messages", "body", "TEXT")):
+            if col not in {r[1] for r in c.execute("PRAGMA table_info(%s)" % table)}:
+                c.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, typ))
         c.execute("PRAGMA journal_mode=WAL")
         for k, v in DEFAULT_SETTINGS.items():
             c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (k, v))

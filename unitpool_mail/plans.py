@@ -6,20 +6,28 @@
   stopp   nach N Mails insgesamt, bis zu einem Datum; Postfach: wenn geantwortet wurde
   aktion  Mail (Freigabe, Entwurf oder automatisch, je nach Modus) oder Bericht an den Ersteller
 
+Postfach-Regeln (frei kombinierbar): Mail enthält / enthält nicht (Stichworte), Antwort zählt per Adresse, Firmendomain
+oder Betreff, Stopp wenn selbst nachgefasst, Entwurf schon da, höchstens N solche Mails im Verlauf, nur eine Routine je
+Verlauf. Stufen rechnen ab Versand oder ab einem Termin in der Mail (mit Uhrzeit, z. B. 07:45 am Termintag).
+Eine Stufe hat eine Vorlage oder eine Anweisung an Claude: Dann schreibt Claude den Text (in der Claude-App über den
+Konnektor) und die Software setzt ihn nach DIN 5008. Was die Regeln nicht eindeutig entscheiden können, landet unter
+„Bitte selbst prüfen“ und geht als Hinweis an den Ersteller.
+
 Claude und Mitarbeiter bauen den Plan, ausgeführt wird er immer gleich: feste Regeln, keine KI.
 Grenzen (kürzester Abstand, Tageslimits) stellt der Admin in den Einstellungen ein, nicht der Code."""
 import json
 import time
 from datetime import datetime
 
-from . import compose, db, providers, recruit
+from . import compose, db, mailtext, providers, recruit
 
 UNITS = {"sekunden": 1, "minuten": 60, "stunden": 3600, "tage": 86400}
 WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 WHEN_KINDS = ("zeitplan", "intervall", "einmalig")
 WHO_KINDS = ("adressen", "postfach", "recruiting")
-OPEN = ("pending", "approved")
-DONE = ("sent", "draft", "pending", "approved", "discarded")   # Stufe gilt als erledigt
+OPEN = ("pending", "approved", "claude")
+DONE = ("sent", "draft", "pending", "approved", "discarded", "claude")   # Stufe gilt als erledigt
+TAKEN = ("sent", "draft", "pending", "approved", "claude")              # Verlauf ist schon von einer Routine bedient
 
 
 class PlanError(Exception):
@@ -108,10 +116,19 @@ def normalize(plan):
             raise PlanError("Höchstens 500 Adressen.")
         who["adressen"] = addrs
     elif wk == "postfach":
+        reply = v.get("stopp_bei_antwort", v.get("nur_ohne_antwort"))
+        z = v.get("zaehlen") or {}
+        zw = mailtext.phrases(z.get("stichworte"))
         who.update(max_alter_tage=_int(v.get("max_alter_tage"), "Ältere ignorieren ab", 1, 730, 60),
-                   nur_ohne_antwort=v.get("nur_ohne_antwort") is not False,
+                   nur_ohne_antwort=reply is not False,
                    betreff_enthaelt=(v.get("betreff_enthaelt") or "").strip(), betreff_nicht=(v.get("betreff_nicht") or "").strip(),
-                   nur_domains=_list(v.get("nur_domains")), domains_aus=_list(v.get("domains_aus")), adressen_aus=_list(v.get("adressen_aus")))
+                   nur_domains=_list(v.get("nur_domains")), domains_aus=_list(v.get("domains_aus")), adressen_aus=_list(v.get("adressen_aus")),
+                   text_enthaelt=mailtext.phrases(v.get("text_enthaelt"))[:40], text_nicht=mailtext.phrases(v.get("text_nicht"))[:40],
+                   antwort_firma=bool(v.get("antwort_firma")), antwort_betreff=bool(v.get("antwort_betreff")),
+                   stopp_wenn_nachgefasst=v.get("stopp_wenn_nachgefasst") is not False,
+                   entwurf_da_ueberspringen=v.get("entwurf_da_ueberspringen") is not False,
+                   einmal_pro_verlauf=bool(v.get("einmal_pro_verlauf")),
+                   zaehlen={"stichworte": zw[:40], "max": _int(z.get("max"), "Höchstens so viele", 1, 50, 2)} if zw else None)
     else:
         phase = v.get("phase") or "vorgestellt"
         if phase not in recruit.STAGE_LABEL:
@@ -127,16 +144,37 @@ def normalize(plan):
 
     stages = []
     for i, s in enumerate(plan.get("stufen") or []):
+        label = "Stufe %d" % (i + 1)
+        ref = s.get("bezug") or "versand"
+        if ref not in ("versand", "termin"):
+            raise PlanError("%s: Bezug versand oder termin." % label)
+        if ref == "termin" and wk != "postfach":
+            raise PlanError("%s: „ab Termin in der Mail“ geht nur mit Mails aus dem Postfach." % label)
+        st = {"nach_tagen": _int(s.get("nach_tagen"), label + ": nach Tagen", -60 if ref == "termin" else 0, 3650, 0), "bezug": ref}
+        if (s.get("uhrzeit") or "").strip():
+            try:
+                hh, mm = [int(x) for x in s["uhrzeit"].strip().split(":")]
+                assert 0 <= hh < 24 and 0 <= mm < 60
+            except (ValueError, AssertionError):
+                raise PlanError("%s: Uhrzeit bitte als HH:MM." % label)
+            st["uhrzeit"] = "%02d:%02d" % (hh, mm)
+        elif ref == "termin":
+            st["uhrzeit"] = "08:00"
+        anweisung = (s.get("anweisung") or (s.get("claude") or {}).get("anweisung") or "").strip()
         tid = s.get("vorlage_id")
-        if not tid or not db.one("SELECT id FROM templates WHERE id=?", (int(tid),)):
-            raise PlanError("Stufe %d: Vorlage fehlt." % (i + 1))
-        stages.append({"nach_tagen": _int(s.get("nach_tagen"), "Stufe %d: nach Tagen" % (i + 1), 0, 3650, 0), "vorlage_id": int(tid)})
+        if anweisung:
+            st["anweisung"] = anweisung[:3000]
+        elif not tid or not db.one("SELECT id FROM templates WHERE id=?", (int(tid),)):
+            raise PlanError("%s: Vorlage oder Anweisung an Claude fehlt." % label)
+        else:
+            st["vorlage_id"] = int(tid)
+        stages.append(st)
     action = plan.get("aktion") or "mail"
     if action not in ("mail", "bericht"):
         raise PlanError("Aktion: mail oder bericht.")
     if action == "mail" and not stages:
         raise PlanError("Mindestens eine Stufe mit Vorlage angeben.")
-    if any(b["nach_tagen"] < a["nach_tagen"] for a, b in zip(stages, stages[1:])):
+    if any(b["bezug"] == a["bezug"] and b["nach_tagen"] < a["nach_tagen"] for a, b in zip(stages, stages[1:])):
         raise PlanError("Stufen bitte in zeitlicher Reihenfolge (nach Tagen aufsteigend).")
 
     st = plan.get("stopp") or {}
@@ -200,6 +238,20 @@ def _tpl_name(tid):
     return t["name"] if t else "?"
 
 
+def stage_label(stage):
+    """Kurzer Name einer Stufe: Vorlage oder „Text von Claude“."""
+    return "Text von Claude" if stage.get("anweisung") else "„%s“" % _tpl_name(stage.get("vorlage_id"))
+
+
+def stage_when(stage):
+    n = stage["nach_tagen"]
+    if stage.get("bezug") == "termin":
+        day = "am Termintag" if n == 0 else ("%d Tage vor dem Termin" % -n if n < 0 else "%d Tage nach dem Termin" % n)
+    else:
+        day = "%d Tage nach Bezug" % n if n else "sofort"
+    return day + (" um %s Uhr" % stage["uhrzeit"] if stage.get("uhrzeit") else "")
+
+
 def describe(plan, routine=None):
     w, v, stages, stop = plan["wann"], plan["wen"], plan["stufen"], plan["stopp"]
     if v["art"] == "adressen":
@@ -215,6 +267,10 @@ def describe(plan, routine=None):
             extra.append("nur " + ", ".join(v["nur_domains"]))
         if v["domains_aus"] or v["adressen_aus"]:
             extra.append("ohne " + ", ".join(v["domains_aus"] + v["adressen_aus"]))
+        if v.get("text_enthaelt"):
+            extra.append("Mail enthält „%s“%s" % (v["text_enthaelt"][0], " oder %d weitere Stichworte" % (len(v["text_enthaelt"]) - 1) if len(v["text_enthaelt"]) > 1 else ""))
+        if v.get("text_nicht"):
+            extra.append("nicht wenn „%s“%s" % (v["text_nicht"][0], " u. a." if len(v["text_nicht"]) > 1 else ""))
         who = "Empfänger gesendeter Mails der letzten %d Tage%s%s" % (v["max_alter_tage"], cond[0], " (" + "; ".join(extra) + ")" if extra else "")
     else:
         job = db.one("SELECT title FROM rc_jobs WHERE id=?", (v["auftrag_id"],)) if v.get("auftrag_id") else None
@@ -225,11 +281,10 @@ def describe(plan, routine=None):
     if plan["aktion"] == "bericht":
         text += " Statt Mails bekommt der Ersteller einen Bericht mit allen Treffern."
     elif len(stages) == 1:
-        text += " Mail mit Vorlage „%s“%s%s." % (_tpl_name(stages[0]["vorlage_id"]),
-                                                 " %d Tage nach Bezug" % stages[0]["nach_tagen"] if stages[0]["nach_tagen"] else "",
-                                                 ", bei jedem Lauf erneut" if plan["wiederholen"] else "")
+        text += " Mail %s, %s%s." % ("mit Text von Claude" if stages[0].get("anweisung") else "mit Vorlage " + stage_label(stages[0]),
+                                     stage_when(stages[0]), ", bei jedem Lauf erneut" if plan["wiederholen"] else "")
     else:
-        text += " " + ", ".join("Stufe %d nach %d Tagen „%s“" % (i + 1, s["nach_tagen"], _tpl_name(s["vorlage_id"]))
+        text += " " + ", ".join("Stufe %d %s: %s" % (i + 1, stage_when(s), stage_label(s))
                                 for i, s in enumerate(stages)) + ("; danach die letzte Stufe bei jedem Lauf erneut" if plan["wiederholen"] else "") + "."
     stops = []
     if stop.get("nach_mails"):
@@ -237,7 +292,9 @@ def describe(plan, routine=None):
     if stop.get("bis"):
         stops.append("am %s" % time.strftime("%d.%m.%Y", time.localtime(stop["bis"])))
     if v["art"] == "postfach" and v["nur_ohne_antwort"]:
-        stops.append("für jeden, der antwortet")
+        stops.append("für jeden, der antwortet" + (" (auch über Kollegen derselben Firma)" if v.get("antwort_firma") else ""))
+    if v["art"] == "postfach" and v.get("zaehlen"):
+        stops.append("nach %d solchen Mails im Verlauf (dann „Bitte selbst prüfen“)" % v["zaehlen"]["max"])
     if v["art"] == "recruiting":
         stops.append("für jeden, dessen Phase sich ändert")
     if stops:
@@ -304,16 +361,27 @@ def targets(routine, provider=None, now=None):
     own = engine.domain(mailbox)
     internal = set(engine.norm_list(db.setting("internal_domains"))) | ({own} if own not in engine.FREEMAIL else set())
     first = {}
+    want = v.get("text_enthaelt") or []
     for m in p.sent(mailbox, int(now - v["max_alter_tage"] * 86400), int(now)):
         c = m["conversation_id"]
-        if c and (c not in first or m["at"] < first[c]["at"]):
+        if not c:
+            continue
+        if want:   # mit Stichworten: die jüngste passende eigene Mail im Verlauf ist der Bezug
+            if not mailtext.contains_any(m["subject"] + "\n" + mailtext.own_part(m.get("text") or ""), want):
+                continue
+            if c not in first or m["at"] > first[c]["at"]:
+                first[c] = m
+        elif c not in first or m["at"] < first[c]["at"]:
             first[c] = m
+    termin = any(st.get("bezug") == "termin" for st in plan["stufen"])
     for m in sorted(first.values(), key=lambda m: m["at"]):
         subj = m["subject"] or ""
         ext = [(n, e) for n, e in m["to"] if e and engine.domain(e) not in internal]
+        own_text = mailtext.own_part(m.get("text") or "")
 
-        def skip(reason):
-            skipped.append({"to": ", ".join(e for _, e in m["to"]), "subject": subj, "reason": reason})
+        def skip(reason, review=False):
+            skipped.append({"to": ", ".join(e for _, e in m["to"]), "subject": subj, "reason": reason, "review": review,
+                            "key": m["conversation_id"]})
 
         if not ext:
             skip("nur interne Empfänger")
@@ -331,24 +399,91 @@ def targets(routine, provider=None, now=None):
         if v["betreff_nicht"] and v["betreff_nicht"].lower() in subj.lower():
             skip("Betreff ausgeschlossen")
             continue
-        if v["nur_ohne_antwort"]:
-            later = [t for t in p.thread(mailbox, m["conversation_id"]) if t["at"] > m["at"] and t["id"] != m["id"]]
-            if any(t["direction"] == "in" and not t["auto"] for t in later):
-                skip("hat geantwortet")
+        if v.get("text_nicht") and mailtext.contains_any(subj + "\n" + own_text, v["text_nicht"]):
+            skip("Mail enthält „%s“" % mailtext.contains_any(subj + "\n" + own_text, v["text_nicht"])[0])
+            continue
+        if v.get("einmal_pro_verlauf") and routine.get("id") and db.one(
+                "SELECT id FROM outbox WHERE conversation_id=? AND routine_id!=? AND status IN (%s) LIMIT 1" % ",".join("?" * len(TAKEN)),
+                (m["conversation_id"], routine["id"]) + TAKEN):
+            skip("Verlauf wird schon von einer anderen Routine bedient")
+            continue
+        thread = p.thread(mailbox, m["conversation_id"])
+        later = [t for t in thread if t["at"] > m["at"] and t["id"] != m["id"]]
+        ours = db.one("SELECT COUNT(*) AS n FROM outbox WHERE routine_id=? AND conversation_id=? AND status IN ('sent','draft')",
+                      (routine["id"], m["conversation_id"]))["n"] if routine.get("id") else 0
+        if v["nur_ohne_antwort"] and any(t["direction"] == "in" and not t["auto"] for t in later):
+            skip("hat geantwortet")
+            continue
+        if v.get("stopp_wenn_nachgefasst", True) and sum(1 for t in later if t["direction"] == "out") > ours:
+            skip("schon von Hand nachgefasst")
+            continue
+        verdict = _wider_checks(p, mailbox, v, m, ext, internal)
+        if verdict:
+            skip(*verdict)
+            continue
+        if v.get("entwurf_da_ueberspringen", True) and hasattr(p, "drafts") and p.drafts(mailbox, m["conversation_id"]):
+            skip("im Verlauf liegt schon ein Entwurf")
+            continue
+        if v.get("zaehlen"):
+            z = v["zaehlen"]
+            n = sum(1 for t in thread if t["direction"] == "out" and mailtext.contains_any(mailtext.own_part(t.get("text") or ""), z["stichworte"]))
+            if n >= z["max"]:
+                skip("schon %d solche Mails ohne Rückmeldung, bitte selbst entscheiden (Absage oder persönlicher Kontakt?)" % n, True)
                 continue
-            ours = db.one("SELECT COUNT(*) AS n FROM outbox WHERE routine_id=? AND conversation_id=? AND status IN ('sent','draft')",
-                          (routine["id"], m["conversation_id"]))["n"] if routine.get("id") else 0
-            if sum(1 for t in later if t["direction"] == "out") > ours:
-                skip("schon von Hand nachgefasst")
+        t = {"key": m["conversation_id"], "to": ext, "ref": m["at"], "sent_at": m["at"], "subject": subj, "message_id": m["id"],
+             "fields": {}, "du": mailtext.du_form(m.get("text") or "")}
+        if termin:
+            hit, why = mailtext.appointment(m.get("text") or "", m["at"])
+            if not hit:
+                skip("Termin nicht eindeutig: " + why, True)
                 continue
-        out.append({"key": m["conversation_id"], "to": ext, "ref": m["at"], "subject": subj, "message_id": m["id"], "fields": {}})
+            when = hit[0]
+            if when.date() < datetime.fromtimestamp(now).date():
+                skip("Termin am %s ist vorbei" % when.strftime("%d.%m.%Y"))
+                continue
+            t["termin"] = int(when.timestamp())
+            t["fields"]["termin"] = when.strftime("%d.%m.%Y") + (" um %s Uhr" % when.strftime("%H:%M") if hit[1] else "")
+        out.append(t)
     return out, skipped
+
+
+FREEMAIL_HINT = ("gmail.", "googlemail.", "gmx.", "web.de", "outlook.", "hotmail.", "t-online.", "icloud.", "yahoo.", "live.", "aol.")
+
+
+def _wider_checks(p, mailbox, v, m, ext, internal):
+    """Antworten außerhalb des Verlaufs: von Kollegen derselben Firma oder zum selben Betreff.
+    Gibt (Grund, bitte_selbst_pruefen) zurück oder None."""
+    from . import engine
+    if not hasattr(p, "search") or not (v.get("antwort_firma") or v.get("antwort_betreff")):
+        return None
+    subj = compose.clean_subject(m["subject"] or "")
+    names = [w for n, _ in ext for w in (n or "").split() if len(w) > 2]
+    if v.get("antwort_firma"):
+        for dom in {engine.domain(e) for _, e in ext}:
+            if not dom or dom in internal or dom in engine.FREEMAIL or dom.startswith(FREEMAIL_HINT):
+                continue
+            for x in p.search(mailbox, m["at"] + 1, sender=dom):
+                if x["direction"] != "in" or x["auto"] or x["conversation_id"] == m["conversation_id"]:
+                    continue
+                same = subj and compose.clean_subject(x["subject"]).lower() == subj.lower()
+                about = any(w.lower() in mailtext.norm(x["subject"] + " " + (x.get("text") or "")) for w in names)
+                if same or about:
+                    return ("Antwort von %s (selbe Firma)" % x["from_email"], False)
+                return ("Seit dem Versand kam eine Mail von %s (selbe Firma), Thema unklar" % x["from_email"], True)
+    if v.get("antwort_betreff") and len(subj) >= 6:
+        for x in p.search(mailbox, m["at"] + 1, query=subj):
+            if x["conversation_id"] == m["conversation_id"] or x["auto"] or x["id"] == m["id"]:
+                continue
+            if x["direction"] == "in":
+                return ("Antwort zum selben Betreff von %s" % x["from_email"], False)
+            return ("zum selben Betreff schon wieder geschrieben", False)
+    return None
 
 
 def _done_count(routine, key):
     if not routine.get("id"):
         return 0, False
-    r = db.one("SELECT COUNT(*) AS n, SUM(status IN ('pending','approved')) AS open FROM outbox "
+    r = db.one("SELECT COUNT(*) AS n, SUM(status IN ('pending','approved','claude')) AS open FROM outbox "
                "WHERE routine_id=? AND conversation_id=? AND status IN (%s)" % ",".join("?" * len(DONE)),
                (routine["id"], key) + DONE)
     return r["n"] or 0, bool(r["open"])
@@ -364,6 +499,19 @@ def stage_for(plan, n):
     return None, None
 
 
+def due_at(target, stage):
+    """Wann ist diese Stufe für diesen Treffer fällig? Ab Versand (bzw. Bezug) oder ab dem Termin in der Mail, mit Uhrzeit."""
+    from datetime import timedelta
+    base = target.get("termin") if stage.get("bezug") == "termin" else target["ref"]
+    if base is None:
+        return None
+    if stage.get("uhrzeit"):
+        hh, mm = [int(x) for x in stage["uhrzeit"].split(":")]
+        d = datetime.fromtimestamp(base) + timedelta(days=stage["nach_tagen"])
+        return int(d.replace(hour=hh, minute=mm, second=0, microsecond=0).timestamp())
+    return int(base + stage["nach_tagen"] * 86400)
+
+
 def due(routine, tgts, now):
     """Treffer, bei denen jetzt eine Stufe fällig ist: [(treffer, stufen_index, stufe, nummer)]."""
     plan, out, waiting = routine["params"], [], []
@@ -373,30 +521,46 @@ def due(routine, tgts, now):
         if stage is None:
             continue
         if is_open:
-            waiting.append({"to": ", ".join(e for _, e in t["to"]), "subject": t["subject"], "reason": "vorige Mail wartet noch auf Freigabe"})
+            waiting.append({"to": ", ".join(e for _, e in t["to"]), "subject": t["subject"], "reason": "vorige Mail wartet noch auf Freigabe oder auf Claude"})
             continue
-        if now < t["ref"] + stage["nach_tagen"] * 86400:
+        at = due_at(t, stage)
+        if at is None or now < at:
             continue
         out.append((t, idx, stage, n + 1))
     return out, waiting
 
 
 def total_sent(routine):
-    return db.one("SELECT COUNT(*) AS n FROM outbox WHERE routine_id=? AND status IN ('sent','draft','pending','approved') AND id>?",
+    return db.one("SELECT COUNT(*) AS n FROM outbox WHERE routine_id=? AND status IN ('sent','draft','pending','approved','claude') AND id>?",
                   (routine["id"], routine["params"].get("after_id", 0)))["n"]
 
 
 # ---------------------------------------------------------------- Mails
-def build(routine, target, stage, number, settings, now=None):
+def reply_subject(target):
+    s = compose.clean_subject(target["subject"] or "")
+    return ("AW: " + s) if target.get("message_id") else s
+
+
+def build(routine, target, stage, number, settings, now=None, text=None):
+    """Mail für einen Treffer setzen: aus der Vorlage der Stufe oder aus einem Text von Claude (text).
+    Format (Schrift, Anrede, Gruß, Signatur) kommt vom Inhaber des Postfachs."""
     from . import engine
     now = now or time.time()
-    tpl = db.one("SELECT * FROM templates WHERE id=?", (stage["vorlage_id"],))
-    if not tpl:
-        raise compose.TemplateError("Vorlage gibt es nicht mehr.")
-    fields, contact = compose.fields_for(target["to"], target["subject"], target["ref"], engine.sender_name(routine["mailbox"]), now)
+    if text is not None:
+        tpl = {"subject": "", "salutation": "", "body": text.replace("{{", "{ {"), "closing": ""}
+    else:
+        tpl = db.one("SELECT * FROM templates WHERE id=?", (stage.get("vorlage_id"),))
+        if not tpl:
+            raise compose.TemplateError("Vorlage gibt es nicht mehr.")
+    fields, contact = compose.fields_for(target["to"], target["subject"], target.get("sent_at") or target["ref"],
+                                         engine.sender_name(routine["mailbox"]), now)
     fields.update(target.get("fields") or {})
     fields["stufe"] = str(number)
-    mail = compose.render(tpl, fields, contact, many=len(target["to"]) > 1, sender_name=fields["absender"], settings=settings)
+    if not (tpl.get("subject") or "").strip():   # leerer Betreff: Antwort im Verlauf mit „AW: …“
+        tpl = dict(tpl, subject=reply_subject(target).replace("{{", "{ {"))
+    du = target.get("du") if not (contact or {}).get("address") else None
+    mail = compose.render(tpl, fields, contact, many=len(target["to"]) > 1, sender_name=fields["absender"], settings=settings,
+                          prefs=compose.prefs_for_mailbox(routine["mailbox"], settings), du=du)
     mail["to"] = target["to"]
     return mail
 
@@ -410,9 +574,12 @@ def run(routine, run_id, settings, provider, now, log, counts):
         log.append({"result": "beendet", "reason": "Stopp-Datum erreicht"})
         return True
     tgts, skipped = targets(routine, provider, now)
+    review = [sk for sk in skipped if sk.get("review")]
     for sk in skipped:
-        log.append(dict(sk, result="übersprungen"))
+        log.append({"to": sk["to"], "subject": sk["subject"], "reason": sk["reason"],
+                    "result": "bitte selbst prüfen" if sk.get("review") else "übersprungen"})
     counts["skipped"] += len(skipped)
+    _notify_review(routine, review)
     if plan["aktion"] == "bericht":
         counts["found"] = len(tgts)
         lines = ["- %s%s" % (", ".join(e for _, e in t["to"]), " · " + t["subject"] if t["subject"] else "") for t in tgts[:50]]
@@ -436,6 +603,20 @@ def run(routine, run_id, settings, provider, now, log, counts):
         if room <= 0:
             log.append(dict(entry, result="übersprungen", reason="Tageslimit oder Höchstzahl pro Lauf erreicht"))
             counts["skipped"] += 1
+            continue
+        if stage.get("anweisung"):   # Text schreibt Claude: Platz in der Ausgangsliste reservieren
+            db.x("INSERT INTO outbox(run_id, routine_id, mailbox, conversation_id, message_id, to_json, to_label, "
+                 "subject, plain, html, fixes, status, created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                 (run_id, routine["id"], routine["mailbox"], t["key"], t["message_id"], json.dumps(t["to"]), entry["to"],
+                  reply_subject(t), stage["anweisung"], "", json.dumps({"du": t.get("du"), "fields": t.get("fields") or {},
+                                                                        "ref": t.get("sent_at") or t["ref"], "subject": t["subject"],
+                                                                        "stufe": number}, ensure_ascii=False),
+                  "claude", db.now()))
+            room -= 1
+            if left is not None:
+                left -= 1
+            counts["queued"] += 1
+            log.append(dict(entry, result="wartet auf Claude", reason="Stufe %d" % (idx + 1)))
             continue
         try:
             mail = build(routine, t, stage, number, settings, now)
@@ -478,6 +659,86 @@ def run(routine, run_id, settings, provider, now, log, counts):
     return False
 
 
+def _notify_review(routine, review):
+    """Fälle, die die Regeln nicht sicher entscheiden: als Hinweis an den Ersteller (Glocke, Desktop, Claude-Nachricht)."""
+    if not review or not routine.get("id"):
+        return
+    from . import calendar_
+    lines = ["- %s%s: %s" % (r["to"], " · " + r["subject"] if r["subject"] else "", r["reason"]) for r in review[:30]]
+    calendar_.notify(routine["created_by"], "routine", "„%s“: %d Fall/Fälle bitte selbst prüfen" % (routine["name"], len(review)),
+                     "\n".join(lines), "#/mail/routinen/%d" % routine["id"])
+
+
+# ---------------------------------------------------------------- Texte von Claude
+def claude_open(user):
+    """Offene Claude-Aufgaben, die der Nutzer bearbeiten darf, mit Verlauf als Kontext."""
+    from . import engine
+    rows = db.q("SELECT o.*, r.name AS routine, r.created_by FROM outbox o JOIN routines r ON r.id=o.routine_id "
+                "WHERE o.status='claude' ORDER BY o.id LIMIT 30")
+    out = []
+    p = providers.get()
+    for o in rows:
+        if not engine.may_decide(o, user):
+            continue
+        ctx = []
+        if o["message_id"]:
+            try:
+                for m in p.thread(o["mailbox"], o["conversation_id"])[-5:]:
+                    ctx.append({"von": m["from_email"], "am": time.strftime("%d.%m.%Y %H:%M", time.localtime(m["at"])),
+                                "betreff": m["subject"], "text": mailtext.own_part(m.get("text") or "")[:1500]})
+            except providers.ProviderError as e:
+                ctx.append({"fehler": str(e)})
+        meta = json.loads(o["fixes"] or "{}") if (o["fixes"] or "").startswith("{") else {}
+        out.append({"id": o["id"], "routine": o["routine"], "an": o["to_label"], "betreff": o["subject"],
+                    "anweisung": o["plain"], "du": meta.get("du"), "verlauf": ctx})
+    return out
+
+
+def claude_write(user, oid, text, subject=None):
+    """Claude liefert den Text einer Stufe (nur der Hauptteil, ohne Anrede und Gruß). Die Software setzt die Mail nach DIN 5008,
+    mit Anrede, Gruß und Signatur des Absenders. Danach wartet sie auf Freigabe oder liegt als Entwurf in Outlook."""
+    from . import engine
+    o = db.one("SELECT * FROM outbox WHERE id=?", (oid,))
+    if not o or o["status"] != "claude":
+        raise compose.TemplateError("Diese Aufgabe gibt es nicht oder sie ist schon erledigt.")
+    if not engine.may_decide(o, user):
+        raise compose.TemplateError("Keine Berechtigung für diese Aufgabe.")
+    text = (text or "").strip()
+    if len(text) < 10:
+        raise compose.TemplateError("Text fehlt.")
+    routine = engine.get_routine(o["routine_id"])
+    meta = json.loads(o["fixes"] or "{}") if (o["fixes"] or "").startswith("{") else {}
+    target = {"to": [tuple(x) for x in json.loads(o["to_json"] or "[]")], "subject": meta.get("subject") or o["subject"],
+              "ref": meta.get("ref") or o["created"], "message_id": o["message_id"], "fields": meta.get("fields") or {}, "du": meta.get("du")}
+    mail = build(routine, target, {}, meta.get("stufe") or 1, db.settings(), text=text)
+    if subject and subject.strip():
+        mail["subject"] = subject.strip()[:200]
+    db.x("UPDATE outbox SET subject=?, plain=?, html=?, fixes=?, status='pending' WHERE id=?",
+         (mail["subject"], mail["plain"], mail["html"], json.dumps(mail["fixes"] + mail["warnings"], ensure_ascii=False), oid))
+    db.audit(user, "Text von Claude eingesetzt", "%s – %s" % (o["to_label"], mail["subject"]))
+    if routine["mode"] == "draft":
+        r = engine.deliver(oid, None, action="draft")
+        return {"status": r["status"], "error": r.get("error"), "subject": mail["subject"], "plain": mail["plain"]}
+    return {"status": "pending", "subject": mail["subject"], "plain": mail["plain"]}
+
+
+def claude_skip(user, oid, reason):
+    """Claude hält eine Mail hier für falsch (z. B. Sache schon geklärt): verwerfen, Grund kommt unter „Bitte selbst prüfen“."""
+    from . import engine
+    o = db.one("SELECT o.*, r.created_by, r.name AS routine FROM outbox o JOIN routines r ON r.id=o.routine_id WHERE o.id=?", (oid,))
+    if not o or o["status"] != "claude":
+        raise compose.TemplateError("Diese Aufgabe gibt es nicht oder sie ist schon erledigt.")
+    if not engine.may_decide(o, user):
+        raise compose.TemplateError("Keine Berechtigung für diese Aufgabe.")
+    reason = (reason or "").strip()[:500] or "ohne Grund"
+    db.x("UPDATE outbox SET status='discarded', decided_by=?, decided_at=?, error=? WHERE id=?",
+         (user["id"], db.now(), "Claude: " + reason, oid))
+    _notify_review({"id": o["routine_id"], "name": o["routine"], "created_by": o["created_by"]},
+                   [{"to": o["to_label"], "subject": o["subject"], "reason": "Claude hat keinen Entwurf angelegt: " + reason}])
+    db.audit(user, "Claude-Aufgabe übersprungen", "%s – %s" % (o["to_label"], reason))
+    return {"status": "discarded"}
+
+
 # ---------------------------------------------------------------- Vorschau
 def preview(routine, provider=None, now=None):
     """Was jetzt passieren würde und was danach kommt (Zeitleiste), ohne etwas anzulegen."""
@@ -490,7 +751,11 @@ def preview(routine, provider=None, now=None):
     hits, waiting = due(routine, tgts, now)
     items, sample = [], None
     for t, idx, stage, number in hits:
-        e = {"to": ", ".join(e for _, e in t["to"]), "subject": t["subject"], "sent_at": t["ref"], "stage": idx + 1}
+        e = {"to": ", ".join(e for _, e in t["to"]), "subject": t["subject"], "sent_at": t.get("sent_at") or t["ref"], "stage": idx + 1}
+        if stage.get("anweisung"):
+            e["subject"] = reply_subject(t) + " (Text schreibt Claude)"
+            items.append(e)
+            continue
         try:
             mail = build(routine, t, stage, number, s, now)
             sample = sample or mail
@@ -515,15 +780,16 @@ def preview(routine, provider=None, now=None):
             idx, stage = stage_for(plan, n)
             if stage is None:
                 break
-            if when >= t["ref"] + stage["nach_tagen"] * 86400:
-                timeline.append({"when": when, "to": ", ".join(e for _, e in t["to"]), "stage": idx + 1, "template": _tpl_name(stage["vorlage_id"])})
+            at = due_at(t, stage)
+            if at is not None and when >= at:
+                timeline.append({"when": when, "to": ", ".join(e for _, e in t["to"]), "stage": idx + 1, "template": stage_label(stage).strip("„“")})
                 n += 1
     timeline.sort(key=lambda x: x["when"])
     if cap:
         timeline = timeline[:max(0, cap - already)]
     if plan["stopp"].get("bis"):
         timeline = [x for x in timeline if x["when"] < plan["stopp"]["bis"]]
-    if not sample and tgts and plan["stufen"]:
+    if not sample and tgts and plan["stufen"] and not plan["stufen"][0].get("anweisung"):
         try:
             sample = build(routine, tgts[0], plan["stufen"][0], 1, s, now)
         except compose.TemplateError:

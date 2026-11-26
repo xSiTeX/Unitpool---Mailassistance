@@ -116,9 +116,9 @@ def save_template(t, user):
     if bad:
         raise AssistantError("Unbekannter Platzhalter: %s" % ", ".join("{{%s}}" % k for k in bad))
     name = unique_template_name(t.get("name"))
-    tid = db.x("INSERT INTO templates(name, subject, salutation, body, closing, created_by, updated) VALUES(?,?,?,?,?,?,?)",
-               (name, t.get("subject") or "Erinnerung: {{betreff}}", t.get("salutation") or "", t["body"],
-                t.get("closing") or "", user["id"], db.now()))
+    tid = db.x("INSERT INTO templates(name, subject, salutation, body, body_du, closing, created_by, updated) VALUES(?,?,?,?,?,?,?,?)",
+               (name, t["subject"] if t.get("subject") is not None else "Erinnerung: {{betreff}}", t.get("salutation") or "", t["body"],
+                t.get("body_du") or "", t.get("closing") or "", user["id"], db.now()))
     db.audit(user, "Vorlage angelegt (Claude)", name)
     return tid
 

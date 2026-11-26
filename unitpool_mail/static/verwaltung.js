@@ -128,6 +128,9 @@ async function pageSettings() {
   field("Kürzester Abstand einer Routine (Sekunden)", inp("min_interval_seconds", "number", { min: 1 }), "Schneller darf keine Routine laufen, egal wer sie baut. Standard 60."),
   h("h2", { style: { marginTop: "10px" } }, "Mail-Layout"),
   h("div", { class: "inline3" }, field("Firma", inp("company", "text")), field("Schrift", inp("font", "text")), field("Schriftgröße", inp("font_size", "text"))),
+  field("Anrede (Standard)", (els.salutation_style = h("select", { disabled: !admin },
+    [["sehr_geehrt", "Sehr geehrte Frau Becker,"], ["guten_tag", "Guten Tag Frau Becker,"]].map(([v, t]) => h("option", { value: v, selected: (s.salutation_style || "sehr_geehrt") === v ? "" : null }, t)))),
+    "Firmen-Standard. Jeder Mitarbeiter kann unter „Meine Mails“ sein eigenes Format einstellen."),
   field("Gruß (Standard)", inp("closing", "text")), field("Signatur unter dem Namen", sig, "z. B. Firma, Adresse, Telefon. Nach DIN 5008 mit „-- “ abgetrennt."),
   h("h2", { style: { marginTop: "10px" } }, "Tageszusammenfassung", tip("Jeden Morgen eine Mail mit offenen Freigaben, Fehlern und geplanten Läufen. Leer = aus.")),
   h("div", { class: "inline" }, field("An (Adressen, mit Komma)", inp("digest_to", "text", { placeholder: "chef@unitpool.de" })), field("Uhrzeit", inp("digest_time", "time"))),
@@ -146,12 +149,56 @@ async function pageSettings() {
   const status = (ok, title, info) => h("div", { class: "row", style: { marginBottom: "10px", alignItems: "flex-start" } }, h("span", { class: "badge " + (ok ? "ok" : "warn") }, h("span", { class: "dot" }), ok ? "bereit" : "prüfen"), h("div", {}, h("b", {}, title), h("div", { class: "small muted" }, info)));
   return h("div", {}, pageHead("Einstellungen", ""),
     await myClaudeCard(),
+    await myMailCard(),
     h("div", { class: "grid g3" }, h("div", { class: "card" }, form),
       h("div", { class: "stack" },
         h("div", { class: "card" }, h("h2", {}, "Verbindungen", tip("Zugangsdaten stehen nur in der Server-Konfiguration (Umgebungsvariablen), nie in der Datenbank.")), status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info),
           status(d.assistant.ok, "Claude in der Software (optional)", d.assistant.ok ? d.assistant.info : h("span", {}, "Nicht eingerichtet.", tip("Braucht einen API-Schlüssel von Anthropic. Ohne ihn nutzt jeder Claude in seiner eigenen Claude-App über den Konnektor (siehe Claude-Zugang).")))),
         await claudeAccessCard(),
         h("div", { class: "card" }, h("h2", {}, "Mein Passwort", ME.user.has_password ? null : tip("Du meldest dich mit deiner Zugangs-ID an. Optional kannst du zusätzlich ein Passwort festlegen.")), pwForm))));
+}
+
+// Meine Mails: Format, in dem Routinen und Claude-Texte für mich gesetzt werden (DIN 5008, Schrift, Anrede, Gruß, Signatur)
+async function myMailCard() {
+  if (!perm("mail")) return null;
+  const d = await api("GET", "/api/mailprefs");
+  const p = d.prefs;
+  const font = h("input", { type: "text", value: p.font });
+  const size = h("input", { type: "text", value: p.font_size, placeholder: "11pt" });
+  const style = h("select", {}, Object.entries(d.styles).map(([k, ex]) => h("option", { value: k, selected: p.salutation_style === k ? "" : null }, ex)));
+  const closing = h("textarea", { rows: 2, placeholder: "leer = kein Gruß (z. B. weil er in der Signatur steht)" }); closing.value = p.closing;
+  const showName = h("input", { type: "checkbox", checked: !!p.show_name });
+  const sig = h("textarea", { rows: 4, placeholder: "z. B. Firma, Telefon, Adresse" }); sig.value = p.signature || "";
+  const sigHtml = h("textarea", { rows: 6, class: "mono", style: { fontSize: "12px" }, placeholder: "<p>--</p><p>Mit freundlichen Grüßen<br><b>Name</b></p>" }); sigHtml.value = p.signature_html || "";
+  const prev = h("div", {});
+  const collect = () => ({ font: font.value, font_size: size.value, salutation_style: style.value, closing: closing.value, show_name: showName.checked,
+    signature: sig.value, signature_html: sigHtml.value });
+  let timer;
+  const refresh = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const r = await api("POST", "/api/templates/preview", { subject: "AW: Ihre Bewerbung", body: "ich hoffe, dass es Ihnen gut geht.\n\nGerne melde ich mich, wie besprochen, mit einem kurzen Zwischenstand.", prefs: collect() });
+        prev.replaceChildren(mailPreview(Object.assign({ to_label: "Anna Becker (Beispiel)" }, r)));
+      } catch (e) { prev.replaceChildren(h("div", { class: "err" }, e.message)); }
+    }, 350);
+  };
+  [font, size, style, closing, showName, sig, sigHtml].forEach((el) => el.addEventListener("input", refresh));
+  showName.addEventListener("change", refresh);
+  refresh();
+  const save = h("button", { class: "btn primary", type: "button", onclick: async () => { await act(() => api("PUT", "/api/mailprefs", collect()), "Gespeichert"); } }, "Speichern");
+  return h("div", { class: "card", style: { marginBottom: "24px" } },
+    h("h2", {}, icon("mail"), " Meine Mails", tip("So werden Mails aus deinen Routinen und Texte von Claude gesetzt: nach DIN 5008, in deiner Schrift, mit deiner Anrede, deinem Gruß und deiner Signatur.")),
+    h("div", { class: "grid g2" },
+      h("div", {},
+        h("div", { class: "inline" }, field("Schrift", font), field("Größe", size)),
+        field("Anrede, wenn Frau/Herr bekannt", style, "Ohne bekanntes Geschlecht immer „Guten Tag Vorname Nachname,“. Bei Du-Form „Hallo Vorname,“."),
+        field("Gruß", closing, "Zwei Zeilen gehen auch, z. B. „Mit freundlichen Grüßen“ und „kind regards“."),
+        h("label", { class: "check" }, showName, h("span", {}, "Meinen Namen unter den Gruß setzen")),
+        field("Signatur (Text)", sig),
+        field("Signatur (HTML, optional)", sigHtml, "Für Links, fett und kursiv. Erlaubt sind Absätze, Umbrüche, fett, kursiv und Links (Web, Mail, Telefon). Bilder und Skripte werden entfernt."),
+        h("div", { class: "row" }, save)),
+      h("div", {}, h("h3", {}, "Vorschau"), prev)));
 }
 
 // Dein Claude: darf er für dich zusagen, und was haben die Claude-Profile im Hintergrund abgestimmt?

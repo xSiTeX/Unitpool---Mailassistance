@@ -632,7 +632,7 @@ def deliver(oid, user, action="send", provider=None):
 
 def discard(oid, user):
     o = outbox_item(oid)
-    if not o or o["status"] not in OPEN:
+    if not o or o["status"] not in OPEN + ("claude",):   # auch Mails, deren Text Claude noch schreiben soll
         raise RoutineError("Eintrag nicht gefunden oder schon erledigt.")
     if not may_decide(o, user):
         raise RoutineError("Keine Berechtigung für diesen Eintrag.")

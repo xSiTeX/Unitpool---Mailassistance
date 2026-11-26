@@ -419,12 +419,13 @@ def compose(args, prof):
         blocks.append(("img", cid, filename))
     name_lines = [l.strip() for l in (name or "").splitlines() if l.strip()]
     if closing:
+        closing_lines = [l.strip() for l in closing.splitlines() if l.strip()]   # z. B. „Mit freundlichen Grüßen / kind regards“
         if de:  # DIN 5008: closing, one blank line, name
-            blocks.append(("text", [closing]))
+            blocks.append(("text", closing_lines))
             if name_lines:
                 blocks.append(("text", name_lines))
         else:
-            blocks.append(("text", [closing] + name_lines))
+            blocks.append(("text", closing_lines + name_lines))
     sig_html = (prof.get("signature_html") or "").strip() if use_sig else ""
     logo = args.get("_logo")  # (cid, width) when a logo image is attached
     if sig_lines or sig_html or logo:

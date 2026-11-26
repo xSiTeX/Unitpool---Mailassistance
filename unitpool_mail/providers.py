@@ -2,7 +2,9 @@
 GraphProvider: Microsoft 365 über Microsoft Graph (App-Registrierung, Client Credentials).
 
 Einheitliches Nachrichtenformat (dict):
-  id, conversation_id, direction ("out"|"in"), from_email, from_name, to [(name, email)], subject, at, auto
+  id, conversation_id, direction ("out"|"in"), from_email, from_name, to [(name, email)], subject, at, auto, text
+  text: Inhalt als reiner Text (gekürzt), für Stichworte, Du/Sie und Termine.
+Zusätzlich: drafts(postfach, verlauf) = Entwürfe im Verlauf, search(postfach, seit, sender, query) = Mails ab einem Zeitpunkt.
 """
 import json
 import os
@@ -41,34 +43,49 @@ class DemoProvider:
         return [self._msg(r) for r in rows]
 
     def thread(self, mailbox, conversation_id):
-        rows = db.q("SELECT * FROM demo_messages WHERE mailbox=? AND conversation_id=? ORDER BY at",
+        rows = db.q("SELECT * FROM demo_messages WHERE mailbox=? AND conversation_id=? AND direction!='draft' ORDER BY at",
                     (mailbox, conversation_id))
         return [self._msg(r) for r in rows]
+
+    def drafts(self, mailbox, conversation_id):
+        rows = db.q("SELECT * FROM demo_messages WHERE mailbox=? AND conversation_id=? AND direction='draft'",
+                    (mailbox, conversation_id))
+        return [self._msg(r) for r in rows]
+
+    def search(self, mailbox, since, sender=None, query=None):
+        sql, args = "SELECT * FROM demo_messages WHERE mailbox=? AND direction!='draft' AND at>=?", [mailbox, since]
+        if sender:
+            sql += " AND (lower(from_email)=? OR lower(from_email) LIKE ?)"
+            args += [sender.lower(), "%@" + sender.lower().lstrip("@")]
+        for word in re.findall(r"[\wäöüÄÖÜß]{3,}", query or "")[:6]:   # wie bei Outlook: alle Stichworte müssen vorkommen
+            sql += " AND (lower(subject) LIKE ? OR lower(COALESCE(body,'')) LIKE ?)"
+            args += ["%" + word.lower() + "%"] * 2
+        return [self._msg(r) for r in db.q(sql + " ORDER BY at", args)]
 
     def _msg(self, r):
         return {"id": r["id"], "conversation_id": r["conversation_id"], "direction": r["direction"],
                 "from_email": r["from_email"], "from_name": r["from_name"],
                 "to": [tuple(t) for t in json.loads(r["to_json"] or "[]")], "subject": r["subject"],
-                "at": r["at"], "auto": bool(r["auto"])}
+                "at": r["at"], "auto": bool(r["auto"]), "text": r.get("body") or ""}
 
-    def _store(self, mailbox, conv, mail, sender_name):
-        mid = "demo-" + uuid.uuid4().hex[:12]
-        db.x("INSERT INTO demo_messages VALUES(?,?,?,?,?,?,?,?,?,0)",
-             (mid, mailbox, conv, "out", mailbox, sender_name, json.dumps(mail["to"]), mail["subject"], db.now()))
-        return mid
+    def _store(self, mailbox, conv, mail, sender_name, direction="out"):
+        return demo_add(mailbox, conv, direction, mailbox, sender_name, mail["to"], mail["subject"], db.now(), mail.get("plain") or "")
+
+    def _conv_of(self, message_id):
+        orig = db.one("SELECT conversation_id FROM demo_messages WHERE id=?", (message_id,))
+        return orig["conversation_id"] if orig else "demo-" + uuid.uuid4().hex
 
     def send_reply(self, mailbox, message_id, mail, sender_name=""):
-        orig = db.one("SELECT conversation_id FROM demo_messages WHERE id=?", (message_id,))
-        return self._store(mailbox, orig["conversation_id"] if orig else "demo-" + uuid.uuid4().hex, mail, sender_name)
+        return self._store(mailbox, self._conv_of(message_id), mail, sender_name)
 
     def draft_reply(self, mailbox, message_id, mail, sender_name=""):
-        return "demo-draft-" + uuid.uuid4().hex[:12]   # Demo: Entwurf wird nur vermerkt
+        return self._store(mailbox, self._conv_of(message_id), mail, sender_name, "draft")   # Demo: Entwurf im Verlauf
 
     def send_new(self, mailbox, mail, sender_name=""):
         return self._store(mailbox, "demo-test-" + uuid.uuid4().hex[:8], mail, sender_name)
 
     def draft_new(self, mailbox, mail, sender_name=""):
-        return "demo-draft-" + uuid.uuid4().hex[:12]
+        return self._store(mailbox, "demo-new-" + uuid.uuid4().hex[:8], mail, sender_name, "draft")
 
     def check(self):
         return True, "Demo-Daten aktiv."
@@ -87,6 +104,15 @@ DEMO_PEOPLE = [
 ]
 
 
+def demo_add(mailbox, conv, direction, from_email, from_name, to, subject, at, body="", auto=False, mid=None):
+    """Eine Demo-Nachricht ablegen (auch für Tests): direction out, in oder draft."""
+    mid = mid or "demo-" + uuid.uuid4().hex[:12]
+    db.x("INSERT INTO demo_messages(id, mailbox, conversation_id, direction, from_email, from_name, to_json, subject, at, auto, body) "
+         "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (mid, mailbox, conv, direction, from_email, from_name, json.dumps([list(t) for t in to]),
+                                           subject, at, 1 if auto else 0, body or ""))
+    return mid
+
+
 def seed_demo(mailbox):
     """Legt Beispiel-Verläufe für ein Postfach an (nur einmal)."""
     if db.one("SELECT COUNT(*) AS n FROM demo_messages WHERE mailbox=?", (mailbox,))["n"]:
@@ -98,12 +124,10 @@ def seed_demo(mailbox):
             email = email.split("@")[0] + "@" + own_domain
         conv = "demo-conv-%d-%s" % (i, mailbox)
         at = now - days * 86400 - 3600 * (i + 1)
-        db.x("INSERT INTO demo_messages VALUES(?,?,?,?,?,?,?,?,?,0)",
-             ("demo-out-%d-%s" % (i, mailbox), mailbox, conv, "out", mailbox, "", json.dumps([[name, email]]), subj, at))
+        demo_add(mailbox, conv, "out", mailbox, "", [(name, email)], subj, at, mid="demo-out-%d-%s" % (i, mailbox))
         if replied or auto:
-            db.x("INSERT INTO demo_messages VALUES(?,?,?,?,?,?,?,?,?,?)",
-                 ("demo-in-%d-%s" % (i, mailbox), mailbox, conv, "in", email, name, json.dumps([["", mailbox]]),
-                  ("Automatische Antwort: " if auto else "AW: ") + subj, at + 86400, 1 if auto else 0))
+            demo_add(mailbox, conv, "in", email, name, [("", mailbox)], ("Automatische Antwort: " if auto else "AW: ") + subj,
+                     at + 86400, auto=auto, mid="demo-in-%d-%s" % (i, mailbox))
 
 
 # ---------------------------------------------------------------- Microsoft Graph
@@ -179,15 +203,16 @@ class GraphProvider:
                     continue
                 raise ProviderError("Microsoft Graph nicht erreichbar: %s" % e.reason)
 
-    def _call(self, method, path, body=None):
+    def _call(self, method, path, body=None, extra_headers=None):
         url = path if path.startswith("http") else GRAPH + path
         headers = {"Authorization": "Bearer " + self._get_token(), "Content-Type": "application/json"}
+        headers.update(extra_headers or {})
         return self._raw(method, url, json.dumps(body).encode() if body is not None else None, headers)
 
-    def _pages(self, path, limit=2000):
+    def _pages(self, path, limit=2000, text=False):
         out, url = [], path
         while url and len(out) < limit:
-            r = self._call("GET", url)
+            r = self._call("GET", url, extra_headers={"Prefer": 'outlook.body-content-type="text"'} if text else None)
             out += r.get("value", [])
             url = r.get("@odata.nextLink")
         return out
@@ -202,7 +227,7 @@ class GraphProvider:
                 "to": [((r["emailAddress"].get("name") or ""), (r["emailAddress"].get("address") or "").lower())
                        for r in m.get("toRecipients") or []],
                 "subject": m.get("subject") or "", "at": from_iso(when) if when else 0,
-                "auto": is_auto(m.get("subject"))}
+                "auto": is_auto(m.get("subject")), "text": ((m.get("body") or {}).get("content") or "")[:8000]}
 
     def _base(self, mailbox):
         """Firmen-Zugang (App-Rechte) spricht jedes Postfach über /users/<adresse> an."""
@@ -211,15 +236,32 @@ class GraphProvider:
     def sent(self, mailbox, since, until):
         flt = urllib.parse.quote("sentDateTime ge %s and sentDateTime le %s" % (iso(since), iso(until)))
         path = (self._base(mailbox) + "/mailFolders('sentitems')/messages?$filter=%s&$top=100&$orderby=sentDateTime%%20desc"
-                "&$select=id,conversationId,subject,toRecipients,sentDateTime,from" % flt)
-        return [self._msg(m, mailbox) for m in self._pages(path)]
+                "&$select=id,conversationId,subject,toRecipients,sentDateTime,from,body" % flt)
+        return [self._msg(m, mailbox) for m in self._pages(path, text=True)]
 
     def thread(self, mailbox, conversation_id):
         flt = urllib.parse.quote("conversationId eq '%s'" % conversation_id.replace("'", "''"))
         path = (self._base(mailbox) + "/messages?$filter=%s&$top=50"
-                "&$select=id,conversationId,subject,from,toRecipients,sentDateTime,receivedDateTime,isDraft" % flt)
-        msgs = [m for m in self._pages(path, 200) if not m.get("isDraft")]
+                "&$select=id,conversationId,subject,from,toRecipients,sentDateTime,receivedDateTime,isDraft,body" % flt)
+        msgs = [m for m in self._pages(path, 200, text=True) if not m.get("isDraft")]
         return sorted((self._msg(m, mailbox) for m in msgs), key=lambda m: m["at"])
+
+    def drafts(self, mailbox, conversation_id):
+        flt = urllib.parse.quote("conversationId eq '%s'" % conversation_id.replace("'", "''"))
+        path = self._base(mailbox) + "/mailFolders('drafts')/messages?$filter=%s&$top=20&$select=id,conversationId,subject,toRecipients,from" % flt
+        return [self._msg(m, mailbox) for m in self._pages(path, 40)]
+
+    def search(self, mailbox, since, sender=None, query=None):
+        """Mails ab einem Zeitpunkt, nach Absender (Adresse oder Domain) und/oder Stichworten (Betreff und Text)."""
+        kql = ["received>=%s" % datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%d")]
+        if sender:
+            kql.append("from:%s" % re.sub(r"[^\w@.\-]", "", sender))
+        if query:
+            kql += re.findall(r"[\wäöüÄÖÜß]{3,}", query)[:6]   # Stichworte, alle müssen vorkommen
+        path = (self._base(mailbox) + '/messages?$search=%s&$top=50&$select=id,conversationId,subject,from,toRecipients,'
+                'sentDateTime,receivedDateTime,isDraft,body' % urllib.parse.quote('"%s"' % " AND ".join(kql)))
+        msgs = [m for m in self._pages(path, 100, text=True) if not m.get("isDraft")]
+        return [x for x in (self._msg(m, mailbox) for m in msgs) if x["at"] >= since]
 
     def _reply_draft(self, mailbox, message_id, mail):
         """Antwort im selben Verlauf: Outlook legt den Entwurf mit zitierter Originalmail an,

@@ -46,6 +46,10 @@ h3 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
 h1 svg, h2 svg, h3 svg { width: 16px; height: 16px; vertical-align: -2px; }
 p { margin: 0 0 8px; }
 .muted { color: var(--muted); }
+.stage-row { padding: 10px 0; border-top: 1px solid var(--line); }
+.stage-row:first-child { border-top: 0; padding-top: 0; }
+.stage-row select { width: auto; max-width: 100%; flex: 0 1 auto; }
+.stack-s { display: grid; gap: 6px; margin-top: 4px; }
 /* Info-Knopf: Erklärungen erst auf Klick */
 .tip { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0;
   margin: 0 0 0 6px; border: 0; border-radius: 50%; background: none; color: var(--faint); cursor: pointer; vertical-align: -3px; flex: none; }

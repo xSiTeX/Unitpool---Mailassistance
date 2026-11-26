@@ -114,6 +114,17 @@ Erinnerungen gehen als **Antwort im selben Verlauf** raus. Der Kunde sieht also 
 python -m unittest discover -s tests
 ```
 
+## Routinen-Regeln für das Postfach
+
+Routinen aus dem Postfach lassen sich frei aus Regeln bauen, zum Beispiel für den täglichen Follow-up-Ablauf eines Beraters:
+- **Erkennen:** Mail enthält bestimmte Formulierungen (Eingangsbestätigung, Terminbestätigung, Zwischenstand) oder enthält sie nicht.
+- **Prüfen:** Antwort im Verlauf, von Kollegen derselben Firma oder zum selben Betreff; selbst nachgefasst; Entwurf schon da; höchstens N solche Mails im Verlauf; nur eine Routine je Verlauf.
+- **Zeitpunkt:** N Tage nach dem Versand oder ab einem Termin in der Mail, auf Wunsch mit Uhrzeit (z. B. 07:45 am Interviewtag).
+- **Text:** feste Vorlage (mit Du- und Sie-Form) oder ein Text, den Claude je Fall schreibt.
+- **Unklar?** Dann kein Entwurf, sondern ein Hinweis „Bitte selbst prüfen“.
+
+Jede Mail wird im Format des Absenders gesetzt (Einstellungen → Meine Mails): DIN 5008, Schrift und Größe, Anrede-Stil, Gruß, Name und Signatur.
+
 ## Claude als Operator (Konnektor und MCP)
 
 **Für die Firma:** Jeder nutzt Claude in seiner eigenen Claude-App mit seinem eigenen Abo. Unitpool wird dort als

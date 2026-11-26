@@ -49,7 +49,7 @@ AREAS = [("/api/rc/", "datenbank"), ("/api/calendar", "kalender"), ("/api/chat",
          ("/api/settings", "einstellungen"), ("/api/backup", "einstellungen"), ("/api/digest", "einstellungen"),
          ("/api/agent/", "claude"), ("/api/keys", "claude"), ("/api/connector", "claude"),
          ("/api/overview", "mail"), ("/api/routines", "mail"), ("/api/templates", "mail"), ("/api/runs", "mail"),
-         ("/api/outbox", "mail"), ("/api/contacts", "mail"), ("/api/assistant", "mail")]
+         ("/api/outbox", "mail"), ("/api/contacts", "mail"), ("/api/assistant", "mail"), ("/api/mailprefs", "mail")]
 
 
 def required_perm(method, path, role):
@@ -544,6 +544,22 @@ def connector_revoke(h, user, b, q, gid):
     return {"ok": True}
 
 
+@route("GET", "/api/mailprefs", "viewer")
+def mailprefs_get(h, user, b, q):
+    """Eigenes Mail-Format: Schrift, Größe, Anrede-Stil, Gruß, Name, Signatur (Text oder HTML)."""
+    return {"prefs": compose.user_prefs(user["id"]), "defaults": compose.default_prefs(), "styles": compose.SALUTATION_STYLES}
+
+
+@route("PUT", "/api/mailprefs", "viewer")
+def mailprefs_put(h, user, b, q):
+    try:
+        p = compose.save_prefs(user["id"], b)
+    except compose.TemplateError as e:
+        raise ApiError(str(e))
+    db.audit(user, "Mail-Format geändert")
+    return {"prefs": p}
+
+
 @route("POST", "/api/setup")
 def setup(h, user, b, q):
     if not auth.needs_setup():
@@ -626,7 +642,7 @@ def recent_runs(limit, routine_id=None):
 
 # ================================================================ Vorlagen
 def template_input(b):
-    t = {k: body_str(b, k) for k in ("name", "subject", "salutation", "body", "closing")}
+    t = {k: body_str(b, k) for k in ("name", "subject", "salutation", "body", "body_du", "closing")}
     t["name"] = t["name"].strip()[:80]
     if not t["name"] or not t["body"].strip():
         raise ApiError("Name und Text der Vorlage sind Pflicht.")
@@ -650,12 +666,17 @@ def templates(h, user, b, q):
 
 @route("POST", "/api/templates/preview", "viewer")
 def template_preview(h, user, b, q):
-    t = {k: body_str(b, k) for k in ("subject", "salutation", "body", "closing")}
-    f = dict(SAMPLE_FIELDS, gesendet_am=compose.ddmmyyyy(time.time() - 23 * 86400),
-             heute=compose.ddmmyyyy(time.time()), absender=user["name"])
-    contact = {"first_name": "Anna", "last_name": "Becker", "gender": "f", "address": "sie"}
+    t = {k: body_str(b, k) for k in ("subject", "salutation", "body", "body_du", "closing")}
+    f = dict(SAMPLE_FIELDS, gesendet_am=compose.ddmmyyyy(time.time() - 23 * 86400), termin="03.12.2026 um 10:00 Uhr",
+             heute=compose.ddmmyyyy(time.time()), absender=user["name"], auftrag="Projektleiter Bau", kunde="Becker Bau GmbH",
+             kandidat="Anna Becker", stufe="1")
+    du = bool(b.get("du"))
+    contact = {"first_name": "Anna", "last_name": "Becker", "gender": "f", "address": "du" if du else "sie"}
+    prefs = compose.user_prefs(user["id"])
+    if isinstance(b.get("prefs"), dict):   # Vorschau mit noch nicht gespeicherten eigenen Einstellungen
+        prefs.update({k: b["prefs"][k] for k in compose.PREF_KEYS if k in b["prefs"]})
     try:
-        return compose.render(t, f, contact, sender_name=user["name"])
+        return compose.render(t, f, contact, sender_name=user["name"], prefs=prefs, du=du)
     except compose.TemplateError as e:
         raise ApiError(str(e))
 
@@ -665,8 +686,8 @@ def template_create(h, user, b, q):
     t = template_input(b)
     if db.one("SELECT id FROM templates WHERE name=?", (t["name"],)):
         raise ApiError("Eine Vorlage mit diesem Namen gibt es schon.")
-    tid = db.x("INSERT INTO templates(name, subject, salutation, body, closing, created_by, updated) VALUES(?,?,?,?,?,?,?)",
-               (t["name"], t["subject"], t["salutation"], t["body"], t["closing"], user["id"], db.now()))
+    tid = db.x("INSERT INTO templates(name, subject, salutation, body, body_du, closing, created_by, updated) VALUES(?,?,?,?,?,?,?,?)",
+               (t["name"], t["subject"], t["salutation"], t["body"], t["body_du"], t["closing"], user["id"], db.now()))
     db.audit(user, "Vorlage angelegt", t["name"])
     return db.one("SELECT * FROM templates WHERE id=?", (tid,))
 
@@ -678,8 +699,8 @@ def template_update(h, user, b, q, tid):
         raise ApiError("Vorlage nicht gefunden.", 404)
     if db.one("SELECT id FROM templates WHERE name=? AND id!=?", (t["name"], tid)):
         raise ApiError("Eine Vorlage mit diesem Namen gibt es schon.")
-    db.x("UPDATE templates SET name=?, subject=?, salutation=?, body=?, closing=?, updated=? WHERE id=?",
-         (t["name"], t["subject"], t["salutation"], t["body"], t["closing"], db.now(), tid))
+    db.x("UPDATE templates SET name=?, subject=?, salutation=?, body=?, body_du=?, closing=?, updated=? WHERE id=?",
+         (t["name"], t["subject"], t["salutation"], t["body"], t["body_du"], t["closing"], db.now(), tid))
     db.audit(user, "Vorlage geändert", t["name"])
     return db.one("SELECT * FROM templates WHERE id=?", (tid,))
 
@@ -818,6 +839,8 @@ def outbox(h, user, b, q):
                 "LEFT JOIN routines r ON r.id=o.routine_id WHERE o.status=? ORDER BY o.id DESC LIMIT 300", (status,))
     for r in rows:
         r["fixes"] = json.loads(r["fixes"] or "[]")
+        if not isinstance(r["fixes"], list):   # Claude-Aufgabe: dort steht der Bezug, keine Hinweise
+            r["fixes"] = []
         r["can_decide"] = engine.may_decide(r, user)
     return {"items": rows}
 
@@ -969,7 +992,7 @@ def user_update(h, user, b, q, uid):
 
 
 # ================================================================ Einstellungen, Not-Aus, Protokoll
-EDITABLE = ("company", "test_mode", "test_address", "internal_domains", "global_daily_limit", "font", "font_size",
+EDITABLE = ("company", "test_mode", "test_address", "internal_domains", "global_daily_limit", "font", "font_size", "salutation_style",
             "closing", "signature", "digest_to", "digest_time", "digest_mailbox", "backup_keep", "min_interval_seconds")
 
 

@@ -140,7 +140,7 @@ const can = (role) => {
 };
 
 const RUN_STATUS = { running: ["läuft", "acc pulse"], done: ["fertig", "ok"], error: ["Fehler", "bad"], stopped: ["gestoppt", "warn"] };
-const OUT_STATUS = { pending: ["wartet", "warn"], sent: ["gesendet", "ok"], draft: ["Entwurf abgelegt", "acc"], discarded: ["verworfen", ""], error: ["Fehler", "bad"], approved: ["freigegeben", "acc"] };
+const OUT_STATUS = { pending: ["wartet", "warn"], sent: ["gesendet", "ok"], draft: ["Entwurf abgelegt", "acc"], discarded: ["verworfen", ""], error: ["Fehler", "bad"], approved: ["freigegeben", "acc"], claude: ["wartet auf Claude", "acc"] };
 function badge(map, key) { const [t, c] = map[key] || [key, ""]; return h("span", { class: "badge " + c }, h("span", { class: "dot" }), t); }
 function routineBadge(r) {
   if (r.running) return h("span", { class: "badge acc pulse" }, h("span", { class: "dot" }), "läuft gerade");
