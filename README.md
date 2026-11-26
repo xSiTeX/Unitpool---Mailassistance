@@ -85,8 +85,8 @@ Geheimnisse stehen nur in diesen Variablen, nie in der Datenbank und nie im Repo
 
 - **Termin per Satz:** im Kalender zum Beispiel „Morgen 14 Uhr Call mit Lisa wegen Angebot Müller“. Die Software erkennt Tag, Uhrzeit, Dauer, Personen, Art und Ort, prüft Überschneidungen und schlägt freie Zeiten vor. Das funktioniert ohne KI.
 - **Erinnerungen:** standardmäßig 15 Minuten vor jedem Termin (einstellbar bis 1 Tag). Sie kommen als Glocke in der Software, als Desktop-Hinweis (wenn erlaubt) und als Nachricht im eigenen Claude-Chat.
-- **Claude im Chat:** „Erstell mir morgen um 10 einen Termin mit Lisa“ legt den Termin direkt an. Claude sieht den Kalender, findet freie Zeiten und kann dem Claude eines Kollegen schreiben, zum Beispiel für eine Terminanfrage. Claude löscht nichts und verschickt keine Mails.
-- **Claude Code / Claude Desktop (MCP):** dieselben Werkzeuge (`termin_anlegen`, `termin_aus_satz`, `freie_zeit_finden`, `claude_nachricht`, ...) stehen über den MCP-Server bereit, mit den Rechten des persönlichen Schlüssels.
+- **Claude im Chat:** „Erstell mir morgen um 10 einen Termin mit Lisa“ legt den Termin direkt an. Claude sieht den Kalender und findet freie Zeiten. Mit Kollegen stimmen sich die Claude-Profile still im Hintergrund ab: Der Claude des Kollegen meldet nur frei oder belegt und sagt zu, wenn der Kollege das erlaubt hat (Einstellungen → Dein Claude, Standard an, Mo–Fr 8–18 Uhr). Sonst bekommt der Kollege eine Anfrage auf der Glocke. Beide sehen jede Absprache im Protokoll unter Dein Claude. Claude löscht nichts und verschickt keine Mails.
+- **Claude Code / Claude Desktop (MCP):** dieselben Werkzeuge (`termin_anlegen`, `termin_aus_satz`, `freie_zeit_finden`, `abgleich_mit_kollege`, ...) stehen über den MCP-Server bereit, mit den Rechten des persönlichen Schlüssels.
 
 ## Microsoft 365 anbinden
 

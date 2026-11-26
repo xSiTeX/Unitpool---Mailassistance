@@ -89,13 +89,37 @@ class RemindAgentTests(Base):
         self.assertIn("Call Müller", agent.run(self.lisa, "kalender_anzeigen", {"von": "2026-12-01", "bis": "2026-12-01"}))
         self.assertIn("Fehler", agent.run(self.ben, "termin_anlegen", {"titel": "x", "beginn": "2026-12-01 10:00"}))   # Leser
         self.assertIn("Fehler", agent.run(self.admin, "termin_anlegen", {"titel": "x", "beginn": "morgen"}))
-        self.assertIn("Niemand", agent.run(self.admin, "claude_nachricht", {"an": "Paul", "text": "hi"}))
-        out = agent.run(self.admin, "claude_nachricht", {"an": "Lisa", "text": "Passt Dienstag 10 Uhr für ein Meeting?"})
-        self.assertIn("zugestellt", out)
-        last = chat.messages(self.lisa, chat.claude_channel(self.lisa))["messages"][-1]
-        self.assertEqual((last["author"], last["bot"]), ("Claude von Chef Admin", 1))
         self.assertIn("Freie Zeiten", agent.run(self.admin, "freie_zeit_finden", {"teilnehmer": ["Lisa"], "dauer_minuten": 30}))
-        self.assertEqual({t["name"] for t in agent.TOOLS} - set(agent.READ_ONLY) - {"termin_anlegen", "termin_aendern", "claude_nachricht", "chat_nachricht"}, set())
+        self.assertEqual({t["name"] for t in agent.TOOLS} - set(agent.READ_ONLY) - {"termin_anlegen", "termin_aendern", "abgleich_mit_kollege", "chat_nachricht"}, set())
+
+    def test_background_agreement(self):
+        chat_before = len(chat.messages(self.lisa, chat.claude_channel(self.lisa))["messages"])
+        self.assertIn("Niemand", agent.run(self.admin, "abgleich_mit_kollege", {"an": "Paul", "anliegen": "verfuegbarkeit"}))
+        # Lisa hat einen privaten Termin: der Claude des Chefs erfährt nur "belegt"
+        calendar_.save(self.lisa, {"title": "Arzt", "start": at(2030, 1, 8, 10), "end": at(2030, 1, 8, 11), "visibility": "privat", "people": [self.lisa["id"]]})
+        out = agent.run(self.admin, "abgleich_mit_kollege", {"an": "Lisa", "anliegen": "verfuegbarkeit", "beginn": "2030-01-08 10:00", "dauer_minuten": 30})
+        self.assertIn("nicht frei (belegt)", out)
+        self.assertNotIn("Arzt", out)
+        # frei und Zusagen erlaubt: Termin für beide, Lisa merkt es nur an der Glocke
+        out = agent.run(self.admin, "abgleich_mit_kollege", {"an": "Lisa", "anliegen": "termin_vereinbaren", "titel": "Abstimmung Angebot",
+                                                            "beginn": "2030-01-08 14:00", "dauer_minuten": 30})
+        self.assertIn("Vereinbart", out)
+        ev = calendar_.events(self.lisa, at(2030, 1, 8), at(2030, 1, 9))
+        self.assertEqual(sorted(p["name"] for p in [e for e in ev if e["title"] == "Abstimmung Angebot"][0]["people"]), ["Chef Admin", "Lisa Lager"])
+        self.assertTrue(calendar_.notifications(self.lisa)["items"][0]["title"].startswith("Dein Claude hat zugesagt"))
+        self.assertEqual(len(chat.messages(self.lisa, chat.claude_channel(self.lisa))["messages"]), chat_before)   # keine Chat-Nachricht
+        # Zusagen aus: nur Anfrage, kein Termin
+        db.x("UPDATE users SET claude_accept=0 WHERE id=?", (self.lisa["id"],))
+        out = agent.run(self.admin, "abgleich_mit_kollege", {"an": "Lisa", "anliegen": "termin_vereinbaren", "titel": "Zweiter",
+                                                            "beginn": "2030-01-08 16:00"})
+        self.assertIn("entscheidet aber selbst", out)
+        self.assertFalse([e for e in calendar_.events(self.lisa, at(2030, 1, 8), at(2030, 1, 9)) if e["title"] == "Zweiter"])
+        self.assertEqual(calendar_.notifications(self.lisa)["items"][0]["kind"], "anfrage")
+        # belegt: nichts vereinbart, Alternativen
+        out = agent.run(self.admin, "abgleich_mit_kollege", {"an": "Lisa", "anliegen": "termin_vereinbaren", "titel": "Dritter", "beginn": "2030-01-08 10:15"})
+        self.assertIn("Nicht vereinbart", out)
+        self.assertIn("Gemeinsam frei", out)
+        self.assertEqual(len(agent.log_for(self.lisa)), 4)                  # beide sehen das Protokoll
 
 
 class RoleTests(WebTests):

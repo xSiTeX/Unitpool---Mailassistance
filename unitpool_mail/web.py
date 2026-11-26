@@ -205,6 +205,20 @@ def agent_tools(h, user, b, q):
     return {"tools": agent.TOOLS}
 
 
+@route("GET", "/api/agent/me", "viewer")
+def agent_me(h, user, b, q):
+    u = db.one("SELECT claude_accept FROM users WHERE id=?", (user["id"],))
+    return {"accept": bool(u["claude_accept"]), "hours": [agent.WORK_START, agent.WORK_END], "log": agent.log_for(user)}
+
+
+@route("PUT", "/api/agent/me", "viewer")
+def agent_me_set(h, user, b, q):
+    on = bool(b.get("accept"))
+    db.x("UPDATE users SET claude_accept=? WHERE id=?", (1 if on else 0, user["id"]))
+    db.audit(user, "Claude darf zusagen: " + ("ja" if on else "nein"))
+    return agent_me(h, user, b, q)
+
+
 @route("POST", "/api/agent/tool", "viewer")
 def agent_tool(h, user, b, q):
     name = body_str(b, "name", 60)

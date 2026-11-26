@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS notifications(
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT, title TEXT NOT NULL, body TEXT, link TEXT,
   created INTEGER, read_at INTEGER);
 CREATE INDEX IF NOT EXISTS notifications_user ON notifications(user_id, id);
+CREATE TABLE IF NOT EXISTS agent_log(
+  id INTEGER PRIMARY KEY, from_user INTEGER NOT NULL, to_user INTEGER NOT NULL, kind TEXT, request TEXT, result TEXT,
+  event_id INTEGER, created INTEGER);
 CREATE TABLE IF NOT EXISTS event_reminded(
   event_id INTEGER NOT NULL, user_id INTEGER NOT NULL, start INTEGER NOT NULL, PRIMARY KEY(event_id, user_id, start));
 """
@@ -38,6 +41,9 @@ def init():
         c.executescript(SCHEMA)
         if "remind" not in {r[1] for r in c.execute("PRAGMA table_info(events)")}:
             c.execute("ALTER TABLE events ADD COLUMN remind INTEGER NOT NULL DEFAULT 15")
+        if "claude_accept" not in {r[1] for r in c.execute("PRAGMA table_info(users)")}:
+            # darf der Claude dieses Nutzers Termine für ihn zusagen, wenn er frei ist? Standard: ja
+            c.execute("ALTER TABLE users ADD COLUMN claude_accept INTEGER NOT NULL DEFAULT 1")
     finally:
         c.close()
 

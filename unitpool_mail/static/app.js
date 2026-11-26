@@ -1368,12 +1368,37 @@ async function pageSettings() {
     field("Neues Passwort (mind. 10 Zeichen)", newPw), h("button", { class: "btn", type: "submit" }, ME.user.has_password ? "Passwort ändern" : "Passwort festlegen"));
   const status = (ok, title, info) => h("div", { class: "row", style: { marginBottom: "10px", alignItems: "flex-start" } }, h("span", { class: "badge " + (ok ? "ok" : "warn") }, h("span", { class: "dot" }), ok ? "bereit" : "prüfen"), h("div", {}, h("b", {}, title), h("div", { class: "small muted" }, info)));
   return h("div", {}, pageHead("Einstellungen", ""),
+    await myClaudeCard(),
     h("div", { class: "grid g3" }, h("div", { class: "card" }, form),
       h("div", { class: "stack" },
         h("div", { class: "card" }, h("h2", {}, "Verbindungen"), status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info), status(d.assistant.ok, "Claude-Assistent", d.assistant.info),
           h("p", { class: "small muted" }, "Zugangsdaten stehen nur in der Server-Konfiguration (Umgebungsvariablen), nie in der Datenbank.")),
         await claudeAccessCard(),
         h("div", { class: "card" }, h("h2", {}, "Mein Passwort"), pwForm))));
+}
+
+// Dein Claude: darf er für dich zusagen, und was haben die Claude-Profile im Hintergrund abgestimmt?
+async function myClaudeCard() {
+  const d = await api("GET", "/api/agent/me");
+  const box = h("input", { type: "checkbox", checked: d.accept, id: "claude-accept" });
+  box.addEventListener("change", async () => {
+    try { await api("PUT", "/api/agent/me", { accept: box.checked }); toast(box.checked ? "Dein Claude darf zusagen" : "Dein Claude fragt dich vorher"); }
+    catch (e) { toast(e.message, true); box.checked = !box.checked; }
+  });
+  const log = d.log.length ? h("ul", { class: "list", style: { margin: "12px -20px -20px", borderTop: "1px solid var(--line)" } }, d.log.map((l) => h("li", {},
+    h("span", { class: "av", "aria-hidden": "true" }, icon("spark")),
+    h("div", { class: "grow" },
+      h("div", { class: "title", style: { whiteSpace: "normal" } }, l.mine ? "Dein Claude → Claude von " + l.to_name : "Claude von " + l.from_name + " → dein Claude",
+        h("span", { class: "muted", style: { fontWeight: 400 } }, ": " + (l.kind === "termin" ? "Termin " : "Verfügbarkeit ") + l.request)),
+      h("div", { class: "sub", style: { whiteSpace: "normal" } }, l.result)),
+    h("span", { class: "small muted", style: { whiteSpace: "nowrap" } }, fmtRel(l.created)))))
+    : h("p", { class: "small muted", style: { margin: "12px 0 0" } }, "Noch keine Absprachen. Sag deinem Claude zum Beispiel: „Finde mit Lisa einen Termin am Dienstag.“");
+  return h("div", { class: "card", style: { marginBottom: "24px" } },
+    h("h2", {}, "Dein Claude"),
+    h("p", { class: "small muted" }, "Die Claude-Profile im Team stimmen sich im Hintergrund ab, ohne Chat-Nachrichten. Andere sehen von deinen privaten Terminen nur „belegt“."),
+    h("label", { class: "check", for: "claude-accept", style: { marginTop: "12px" } }, box,
+      h("span", {}, "Mein Claude darf Termine für mich zusagen, wenn ich frei bin (Mo–Fr " + d.hours[0] + "–" + d.hours[1] + " Uhr). Sonst bekomme ich eine Anfrage.")),
+    log);
 }
 
 async function claudeAccessCard() {
