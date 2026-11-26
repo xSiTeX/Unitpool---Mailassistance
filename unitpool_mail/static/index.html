@@ -9,6 +9,16 @@
 </head>
 <body>
 <div id="root"></div>
-<script src="/static/app.js"></script>
+<!-- Reihenfolge wichtig: core und rahmen zuerst (gemeinsame Bausteine), router zuletzt (startet die Oberfläche) -->
+<script src="/static/core.js"></script>
+<script src="/static/anmeldung.js"></script>
+<script src="/static/rahmen.js"></script>
+<script src="/static/start.js"></script>
+<script src="/static/chat.js"></script>
+<script src="/static/kalender.js"></script>
+<script src="/static/mail.js"></script>
+<script src="/static/verwaltung.js"></script>
+<script src="/static/datenbank.js"></script>
+<script src="/static/router.js"></script>
 </body>
 </html>

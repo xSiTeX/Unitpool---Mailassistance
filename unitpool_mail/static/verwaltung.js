@@ -1,0 +1,241 @@
+/* Unitpool-Umgebung – Verwaltung: Team, Protokoll, Einstellungen, Rechte. Gemeinsame Bausteine stehen in core.js und rahmen.js. */
+"use strict";
+
+// ------------------------------------------------------------ Team
+async function pageTeam() {
+  const d = await api("GET", "/api/team");
+  const result = h("div", {});
+
+  // ---- Mitarbeiter anlegen (mehrere Zeilen)
+  const rowsBox = h("div", {});
+  const addRow = () => {
+    const r = h("div", { class: "inline3 member-row", style: { marginBottom: "8px" } },
+      h("input", { type: "text", placeholder: "Name", "aria-label": "Name", "data-k": "name" }),
+      h("input", { type: "email", placeholder: "E-Mail (= Postfach)", "aria-label": "E-Mail", "data-k": "email" }),
+      h("select", { "aria-label": "Rolle", "data-k": "role" }, h("option", { value: "staff" }, "Mitarbeiter"), h("option", { value: "viewer" }, "Leser"), h("option", { value: "gast" }, "Gast"), h("option", { value: "admin" }, "Admin")));
+    rowsBox.append(r);
+  };
+  for (let i = 0; i < 4; i++) addRow();
+  const err = h("div", { class: "err", role: "alert" });
+  const create = h("button", { class: "btn primary" }, icon("plus"), "Zugänge anlegen");
+  create.onclick = async () => {
+    err.textContent = "";
+    const members = [...rowsBox.querySelectorAll(".member-row")].map((r) => Object.fromEntries([...r.querySelectorAll("[data-k]")].map((el) => [el.dataset.k, el.value.trim()])))
+      .filter((m) => m.name || m.email);
+    if (!members.length) { err.textContent = "Mindestens einen Mitarbeiter eintragen."; return; }
+    create.disabled = true;
+    try {
+      const r = await api("POST", "/api/members", { members });
+      result.replaceChildren(accessCards(r.members, "Neue Zugänge"));
+      rowsBox.replaceChildren(); for (let i = 0; i < 4; i++) addRow();
+      refreshAccounts();
+    } catch (e) { err.textContent = e.message; }
+    create.disabled = false;
+  };
+
+  // ---- Konten
+  const accounts = h("div", {});
+  async function refreshAccounts() {
+    const t = await api("GET", "/api/team");
+    accounts.replaceChildren(accountsTable(t));
+  }
+  function accountsTable(t) {
+    return h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Rolle", "Postfach", "Zugang", "Status", ""].map((x) => h("th", {}, x)))),
+      h("tbody", {}, t.users.map((u) => {
+        const self = u.id === ME.user.id;
+        const sel = h("select", { "aria-label": "Rolle von " + u.name, disabled: self }, Object.entries(t.roles).map(([k, v]) => h("option", { value: k, selected: k === u.role ? "" : null }, v)));
+        const mb = h("input", { type: "email", value: u.mailbox || u.email, "aria-label": "Postfach von " + u.name });
+        const save = async (active) => { await act(() => api("PUT", "/api/users/" + u.id, { role: sel.value, active, mailbox: mb.value }), "Gespeichert"); refreshAccounts(); };
+        sel.onchange = () => save(!!u.active); mb.onchange = () => save(!!u.active);
+        const newId = h("button", { class: "btn sm" }, u.has_access_id ? "Neue ID" : "ID erzeugen");
+        newId.onclick = async () => {
+          if (u.has_access_id && !(await confirmDanger("Neue Zugangs-ID für " + u.name + " ausgeben?", "Die bisherige ID funktioniert dann sofort nicht mehr" + (self ? "." : " und " + u.name + " wird abgemeldet."), "Neue ID ausgeben"))) return;
+          const r = await act(() => api("POST", "/api/users/" + u.id + "/access"));
+          result.replaceChildren(accessCards([r], "Neue Zugangs-ID"));
+          result.scrollIntoView({ behavior: "smooth", block: "start" });
+          refreshAccounts();
+        };
+        const zugang = u.has_access_id
+          ? h("div", {}, h("span", { class: "badge ok" }, "Zugangs-ID"), h("div", { class: "small muted" }, "seit ", fmtDate(u.access_created), u.last_login ? " · zuletzt " + fmtRel(u.last_login) : " · noch nie angemeldet"))
+          : h("span", { class: "badge" }, u.has_password ? "nur Passwort" : "kein Zugang");
+        return h("tr", {}, h("td", {}, h("b", {}, u.name), h("div", { class: "small muted" }, u.email)), h("td", {}, sel), h("td", {}, mb),
+          h("td", {}, zugang, h("div", { style: { marginTop: "6px" } }, newId)),
+          h("td", {}, u.active ? h("span", { class: "badge ok" }, "aktiv") : h("span", { class: "badge bad" }, "gesperrt")),
+          h("td", {}, self ? h("span", { class: "small muted" }, "du") : h("button", { class: "btn sm " + (u.active ? "danger" : ""), onclick: () => save(!u.active) }, u.active ? "Sperren" : "Entsperren")));
+      })));
+  }
+  accounts.append(accountsTable(d));
+
+  return h("div", {}, pageHead("Team", "Jeder Mitarbeiter bekommt seine persönliche Unitpool-Zugangs-ID. Sie ist Benutzername und Passwort in einem."),
+    h("div", { class: "card", style: { marginBottom: "16px" } }, h("h2", {}, "Mitarbeiter anlegen"),
+      h("p", { class: "small muted" }, "Name, E-Mail-Adresse (= Postfach, aus dem Erinnerungen gehen) und Rolle. Die Zugangs-IDs erscheinen danach einmalig zum Drucken oder Kopieren."),
+      rowsBox, h("div", { class: "row" }, h("button", { class: "btn sm ghost", onclick: addRow }, icon("plus"), "Zeile hinzufügen"), create), err, result),
+    h("div", { class: "card flush scroll-x" }, h("h2", {}, "Konten"), accounts));
+}
+
+function accessCards(members, title) {
+  const url = location.origin;
+  const company = ME.company || "Unitpool";
+  const cards = () => h("div", { class: "id-cards" }, members.map((m) => h("div", { class: "id-card" },
+    h("div", { class: "who-n" }, m.name), h("div", { class: "small muted" }, m.email, " · ", ROLE[m.role]),
+    h("div", { class: "id" }, m.access_id),
+    h("div", { class: "hint" }, "Anmelden unter ", url, " mit dieser ", company, "-Zugangs-ID. Persönlich, nicht weitergeben."))));
+  const text = members.map((m) => m.name + " (" + m.email + "): " + m.access_id).join("\n");
+  const print = () => {
+    const sheet = h("div", { class: "print-sheet" }, h("h2", {}, company, " Mailassistant – Zugänge"), cards());
+    document.body.append(sheet); document.body.classList.add("printing");
+    const done = () => { sheet.remove(); document.body.classList.remove("printing"); window.removeEventListener("afterprint", done); };
+    window.addEventListener("afterprint", done);
+    window.print();
+    setTimeout(done, 1000);
+  };
+  return h("div", { class: "card", style: { borderColor: "var(--accent)", marginTop: "14px" } },
+    h("h3", {}, title), h("p", { class: "small muted" }, "Nur jetzt sichtbar. Gespeichert wird nur ein Fingerabdruck der ID. Geht eine ID verloren, einfach eine neue erzeugen."),
+    cards(),
+    h("div", { class: "row" },
+      h("button", { class: "btn", onclick: print }, "Zugangskarten drucken"),
+      h("button", { class: "btn", onclick: async () => { try { await navigator.clipboard.writeText(text); toast("Kopiert"); } catch (e) { toast("Kopieren nicht möglich, bitte markieren.", true); } } }, "Alle kopieren")));
+}
+
+// ------------------------------------------------------------ Protokoll
+async function pageAudit() {
+  const d = await api("GET", "/api/audit");
+  return h("div", {}, pageHead("Protokoll", "Jede Aktion mit Zeit und Person. Einträge lassen sich nicht ändern oder löschen."),
+    h("div", { class: "card flush scroll-x" }, h("table", {}, h("thead", {}, h("tr", {}, ["Zeit", "Wer", "Aktion", "Details"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, d.entries.map((a) => h("tr", {}, h("td", { class: "small", style: { whiteSpace: "nowrap" } }, fmtDT(a.at)), h("td", {}, a.user_name), h("td", {}, a.action), h("td", { class: "muted small" }, a.detail || "")))))));
+}
+
+// ------------------------------------------------------------ Einstellungen
+async function pageSettings() {
+  const d = await api("GET", "/api/settings");
+  const s = d.settings;
+  const admin = perm("einstellungen");
+  const testMode = h("input", { type: "checkbox", checked: s.test_mode === "1", disabled: !admin });
+  const els = {};
+  const inp = (k, type, attrs) => (els[k] = h(type === "textarea" ? "textarea" : "input", Object.assign({ type: type === "textarea" ? null : type, value: s[k], disabled: !admin }, attrs || {})));
+  const sig = inp("signature", "textarea", { style: { minHeight: "110px" } }); sig.value = s.signature;
+  const err = h("div", { class: "err" });
+  const form = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = "";
+      const data = { test_mode: testMode.checked }; for (const [k, el] of Object.entries(els)) data[k] = el.value;
+      try { await api("PUT", "/api/settings", data); toast("Gespeichert"); await boot(); } catch (ex) { err.textContent = ex.message; }
+    },
+  },
+  h("h2", {}, "Sicherheit"),
+  h("label", { class: "check" }, testMode, h("span", {}, h("b", {}, "Testmodus"), h("br"), h("span", { class: "small muted" }, "Jede Mail geht an die Testadresse statt an den Kunden. Erst ausschalten, wenn die Routinen sitzen."))),
+  field("Testadresse", inp("test_address", "email", { placeholder: "test@unitpool.de" })),
+  h("div", { class: "inline" }, field("Tageslimit für alle Routinen", inp("global_daily_limit", "number", { min: 1 })), field("Interne Domains", inp("internal_domains", "text", { placeholder: "unitpool.de" }), "an diese wird nie erinnert")),
+  h("h2", { style: { marginTop: "10px" } }, "Mail-Layout"),
+  h("div", { class: "inline3" }, field("Firma", inp("company", "text")), field("Schrift", inp("font", "text")), field("Schriftgröße", inp("font_size", "text"))),
+  field("Gruß (Standard)", inp("closing", "text")), field("Signatur unter dem Namen", sig, "z. B. Firma, Adresse, Telefon. Nach DIN 5008 mit „-- “ abgetrennt."),
+  h("h2", { style: { marginTop: "10px" } }, "Tageszusammenfassung"),
+  h("p", { class: "small muted" }, "Jeden Morgen eine Mail mit offenen Freigaben, Fehlern und geplanten Läufen. Leer = aus."),
+  h("div", { class: "inline" }, field("An (Adressen, mit Komma)", inp("digest_to", "text", { placeholder: "chef@unitpool.de" })), field("Uhrzeit", inp("digest_time", "time"))),
+  field("Absender-Postfach", inp("digest_mailbox", "email", { placeholder: "leer = Postfach des Admins" })),
+  h("h2", { style: { marginTop: "10px" } }, "Backups"),
+  field("Tägliche Backups aufbewahren", inp("backup_keep", "number", { min: 1, max: 365 }), "Kopie der Datenbank jede Nacht ab 2 Uhr im Datenordner unter „backups“. Letztes Backup: " + (s.last_backup || "noch keins")),
+  err, admin ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),
+    h("button", { type: "button", class: "btn", onclick: async () => { const r = await act(() => api("POST", "/api/digest/test")); toast("Zusammenfassung verschickt: " + r.subject); } }, "Zusammenfassung jetzt testen"),
+    h("button", { type: "button", class: "btn", onclick: async () => { const r = await act(() => api("POST", "/api/backup")); toast("Backup erstellt: " + r.file); } }, "Backup jetzt"))
+    : h("p", { class: "small muted" }, "Nur Admins können Einstellungen ändern."));
+  const oldPw = h("input", { type: "password", autocomplete: "current-password" });
+  const newPw = h("input", { type: "password", autocomplete: "new-password", minlength: 10 });
+  const pwForm = h("form", { onsubmit: async (e) => { e.preventDefault(); await act(() => api("POST", "/api/password", { old: oldPw.value, new: newPw.value }), "Passwort geändert. Bitte neu anmelden."); ME = null; render(); } },
+    ME.user.has_password ? field("Bisheriges Passwort", oldPw) : h("p", { class: "small muted" }, "Du meldest dich mit deiner Zugangs-ID an. Optional kannst du zusätzlich ein Passwort festlegen."),
+    field("Neues Passwort (mind. 10 Zeichen)", newPw), h("button", { class: "btn", type: "submit" }, ME.user.has_password ? "Passwort ändern" : "Passwort festlegen"));
+  const status = (ok, title, info) => h("div", { class: "row", style: { marginBottom: "10px", alignItems: "flex-start" } }, h("span", { class: "badge " + (ok ? "ok" : "warn") }, h("span", { class: "dot" }), ok ? "bereit" : "prüfen"), h("div", {}, h("b", {}, title), h("div", { class: "small muted" }, info)));
+  return h("div", {}, pageHead("Einstellungen", ""),
+    await myClaudeCard(),
+    h("div", { class: "grid g3" }, h("div", { class: "card" }, form),
+      h("div", { class: "stack" },
+        h("div", { class: "card" }, h("h2", {}, "Verbindungen"), status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info), status(d.assistant.ok, "Claude-Assistent", d.assistant.info),
+          h("p", { class: "small muted" }, "Zugangsdaten stehen nur in der Server-Konfiguration (Umgebungsvariablen), nie in der Datenbank.")),
+        await claudeAccessCard(),
+        h("div", { class: "card" }, h("h2", {}, "Mein Passwort"), pwForm))));
+}
+
+// Dein Claude: darf er für dich zusagen, und was haben die Claude-Profile im Hintergrund abgestimmt?
+async function myClaudeCard() {
+  const d = await api("GET", "/api/agent/me");
+  const box = h("input", { type: "checkbox", checked: d.accept, id: "claude-accept" });
+  box.addEventListener("change", async () => {
+    try { await api("PUT", "/api/agent/me", { accept: box.checked }); toast(box.checked ? "Dein Claude darf zusagen" : "Dein Claude fragt dich vorher"); }
+    catch (e) { toast(e.message, true); box.checked = !box.checked; }
+  });
+  const log = d.log.length ? h("ul", { class: "list", style: { margin: "12px -20px -20px", borderTop: "1px solid var(--line)" } }, d.log.map((l) => h("li", {},
+    h("span", { class: "av", "aria-hidden": "true" }, icon("spark")),
+    h("div", { class: "grow" },
+      h("div", { class: "title", style: { whiteSpace: "normal" } }, l.mine ? "Dein Claude → Claude von " + l.to_name : "Claude von " + l.from_name + " → dein Claude",
+        h("span", { class: "muted", style: { fontWeight: 400 } }, ": " + (l.kind === "termin" ? "Termin " : "Verfügbarkeit ") + l.request)),
+      h("div", { class: "sub", style: { whiteSpace: "normal" } }, l.result)),
+    h("span", { class: "small muted", style: { whiteSpace: "nowrap" } }, fmtRel(l.created)))))
+    : h("p", { class: "small muted", style: { margin: "12px 0 0" } }, "Noch keine Absprachen. Sag deinem Claude zum Beispiel: „Finde mit Lisa einen Termin am Dienstag.“");
+  return h("div", { class: "card", style: { marginBottom: "24px" } },
+    h("h2", {}, "Dein Claude"),
+    h("p", { class: "small muted" }, "Die Claude-Profile im Team stimmen sich im Hintergrund ab, ohne Chat-Nachrichten. Andere sehen von deinen privaten Terminen nur „belegt“."),
+    h("label", { class: "check", for: "claude-accept", style: { marginTop: "12px" } }, box,
+      h("span", {}, "Mein Claude darf Termine für mich zusagen, wenn ich frei bin (Mo–Fr " + d.hours[0] + "–" + d.hours[1] + " Uhr). Sonst bekomme ich eine Anfrage.")),
+    log);
+}
+
+async function claudeAccessCard() {
+  const d = await api("GET", "/api/keys");
+  const out = h("div", {});
+  const name = h("input", { type: "text", value: "Claude auf meinem PC", "aria-label": "Name des Schlüssels" });
+  const make = h("button", { class: "btn primary" }, icon("plus"), "Schlüssel erzeugen");
+  make.onclick = async () => {
+    const r = await act(() => api("POST", "/api/keys", { name: name.value }));
+    const cmd = 'claude mcp add unitpool --scope user -e UNITPOOL_URL=' + location.origin + ' -e UNITPOOL_API_KEY=' + r.key + ' -- python "<Pfad zum Repo>/unitpool_mail/mcp_server.py"';
+    out.replaceChildren(h("div", { class: "card", style: { borderColor: "var(--accent)", marginTop: "12px", padding: "14px" } },
+      h("h3", {}, "Dein Schlüssel (nur jetzt sichtbar)"),
+      h("div", { class: "code-row" }, h("span", { class: "mono", style: { fontSize: "12.5px", overflowWrap: "anywhere" } }, r.key)),
+      h("p", { class: "small muted", style: { marginTop: "10px" } }, "In Claude Code einrichten (Repo auf deinem PC klonen und den Pfad einsetzen):"),
+      h("div", { class: "code-row" }, h("span", { class: "mono", style: { fontSize: "11.5px", overflowWrap: "anywhere" } }, cmd)),
+      h("div", { class: "row", style: { marginTop: "10px" } },
+        h("button", { class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(cmd); toast("Befehl kopiert"); } catch (e) { toast("Bitte markieren und kopieren.", true); } } }, "Befehl kopieren")),
+      h("p", { class: "small muted", style: { marginTop: "8px" } }, "Behandle den Schlüssel wie ein Passwort. Claude hat damit deine Rechte (" + ROLE[ME.user.role] + ").")));
+  };
+  return h("div", { class: "card" }, h("h2", {}, icon("spark"), " Claude-Zugang"),
+    h("p", { class: "small muted" }, "Mit einem persönlichen Schlüssel bedient Claude Code oder Claude Desktop diese Software: Lagebild, Routinen anlegen und starten, Freigaben, Not-Aus."),
+    d.keys.length ? h("ul", { class: "list", style: { margin: "0 -18px 10px" } }, d.keys.map((k) => h("li", {},
+      h("div", { class: "grow" }, h("div", { class: "title" }, k.name), h("div", { class: "sub" }, k.prefix, "… · erstellt ", fmtDate(k.created), " · zuletzt genutzt ", k.last_used ? fmtRel(k.last_used) : "nie")),
+      h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDanger("API-Schlüssel „" + k.name + "“ widerrufen?", "Claude verliert mit diesem Schlüssel sofort den Zugang.", "Schlüssel widerrufen"))) return; await act(() => api("DELETE", "/api/keys/" + k.id), "Widerrufen"); render(); } }, "Widerrufen")))) : null,
+    h("div", { class: "row" }, name, make), out);
+}
+
+
+// ------------------------------------------------------------ Rechte je Rolle (Admin und Dev)
+async function pageRights() {
+  const d = await api("GET", "/api/rights");
+  const roles = ["admin", "staff", "viewer", "gast"];
+  const state = Object.fromEntries(roles.map((r) => [r, new Set(d.rights[r] || [])]));
+  const editable = new Set(d.editable);
+  const fixed = new Set(d.fixed.admin);
+  const groups = [...new Set(d.perms.map((p) => p.group))];
+  const err = h("div", { class: "err", role: "alert" });
+  const save = h("button", { class: "btn primary", disabled: !editable.size || null, onclick: async () => {
+    err.textContent = ""; save.disabled = true;
+    try {
+      await api("PUT", "/api/rights", { rights: Object.fromEntries([...editable].map((r) => [r, [...state[r]]])) });
+      ME = await api("GET", "/api/me"); toast("Rechte gespeichert"); render(true);
+    } catch (e) { err.textContent = e.message; save.disabled = false; }
+  } }, "Rechte speichern");
+  const cell = (role, p) => {
+    const locked = !editable.has(role) || (role === "admin" && fixed.has(p.key));
+    const box = h("input", { type: "checkbox", checked: state[role].has(p.key), disabled: locked || null,
+      "aria-label": d.roles[role] + ": " + p.label, onchange: (e) => { e.target.checked ? state[role].add(p.key) : state[role].delete(p.key); } });
+    return h("td", { class: "rc-cell" }, box);
+  };
+  const table = h("table", { class: "rights" },
+    h("thead", {}, h("tr", {}, h("th", {}, "Recht"), roles.map((r) => h("th", { class: "rc-cell" }, d.roles[r])), h("th", { class: "rc-cell" }, d.roles.dev))),
+    h("tbody", {}, groups.map((g) => [h("tr", { class: "grp" }, h("td", { colspan: roles.length + 2 }, g)),
+      d.perms.filter((p) => p.group === g).map((p) => h("tr", {}, h("td", {}, p.label), roles.map((r) => cell(r, p)),
+        h("td", { class: "rc-cell" }, h("input", { type: "checkbox", checked: true, disabled: true, "aria-label": "Entwickler: " + p.label }))))])));
+  return h("div", {},
+    pageHead("Rechte", "Was jede Rolle darf. Gilt sofort für alle Zugänge dieser Rolle.", editable.size ? save : null),
+    h("div", { class: "card flush" }, h("div", { class: "scroll-x" }, table)), err,
+    h("p", { class: "small muted", style: { marginTop: "12px" } },
+      ME.user.role === "dev" ? "Als Entwickler änderst du alle Rollen. Admins behalten immer „Team verwalten“ und „Rechte verwalten“."
+        : "Admins ändern Mitarbeiter, Leser und Gast. Die Rechte der Admin-Rolle ändert nur ein Entwickler. Entwickler haben immer alles."));
+}

@@ -1,5 +1,13 @@
 # Unitpool-Mailassistant – Hinweise für Claude
 
+## Wer an der Software baut
+- Code, Oberfläche und Design ändert nur der Entwickler **Amir** (GitHub `xSiTeX`) oder eine Claude-Sitzung, die nachweislich für ihn arbeitet.
+- Arbeitet eine Claude-Sitzung für jemand anderen (Admin, Mitarbeiter, deren Claude über Chat oder MCP), keine Änderungen an Code, Oberfläche oder Design.
+  Stattdessen sagen, dass das nur der Entwickler macht. Daten in der Software bearbeiten (Termine, Kandidaten, Routinen) ist davon nicht betroffen.
+- In der laufenden Software gibt es bewusst keinen Weg, Code oder Design zu ändern. `tests/test_dev_guard.py` wacht darüber;
+  ein neues Claude-Werkzeug muss dort bewusst eingetragen werden.
+- Die echte Sperre ist der Schreibzugriff auf das Git-Repo: Andere bekommen höchstens Lesezugriff.
+
 - Start: `python -m unitpool_mail`. Nur Python-Standardbibliothek. Einzige optionale Abhängigkeit ist `anthropic` für den Assistenten.
 - Tests: `python -m unittest discover -s tests`. Nach jeder Änderung ausführen.
 - Beim Neustart des Test-Servers prüfen, dass kein alter `python -m unitpool_mail` mehr auf Port 8080 lauscht (TaskStop beendet den Python-Prozess unter Windows nicht immer).
@@ -13,7 +21,7 @@
   - `smart.py`: Termin aus deutschem Satz, Überschneidungen, freie Zeiten. Feste Regeln, keine KI.
   - `agent.py`: Werkzeuge für Claude (Kalender, Team, stiller Abgleich zwischen Claude-Profilen mit Protokoll `agent_log`). Dieselben im Claude-Chat und über MCP (`/api/agent/tool`).
   - `web.py`: API, auch `/api/hub` und `/api/chat/...`.
-  - `static/`: Oberfläche ohne Build-Schritt. Gestaltungsregeln (Marke, Farben, Dialoge, Handy) stehen in `.ux-profile.md`; vor Abschluss von Oberflächen-Arbeit `ux-audit` laufen lassen.
+  - `static/`: Oberfläche ohne Build-Schritt, eine Datei je Bereich (core, anmeldung, rahmen, start, chat, kalender, mail, verwaltung, datenbank, router). Reihenfolge in `index.html`; gemeinsame Bausteine in core.js und rahmen.js. Gestaltungsregeln (Marke, Farben, Dialoge, Handy) stehen in `.ux-profile.md`; vor Abschluss von Oberflächen-Arbeit `ux-audit` laufen lassen.
   - `assistant.py`: Claude macht Vorschläge, speichert aber nichts selbst.
 - Sicherheitsregeln, die nicht aufgeweicht werden dürfen:
   - Geheimnisse nur in Umgebungsvariablen.

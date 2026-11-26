@@ -73,6 +73,12 @@ Rollen:
 
 Geheimnisse stehen nur in diesen Variablen, nie in der Datenbank und nie im Repo.
 
+## Wer an der Software baut
+
+Code und Design ändert nur der Entwickler über das private GitHub-Repo. In der laufenden Software kann das niemand,
+auch kein Admin und kein Claude über Chat oder MCP; ein Test (`tests/test_dev_guard.py`) wacht darüber.
+Wer sonst Zugriff auf das Repo bekommt, erhält nur Lesezugriff (GitHub → Settings → Collaborators → Rolle „Read“).
+
 ## Rollen, Zugänge und Rechte
 
 - **Entwickler (Dev):** darf immer alles und verwaltet auch die Rechte der Admin-Rolle. Eine Dev-ID entsteht nur auf dem Server:
