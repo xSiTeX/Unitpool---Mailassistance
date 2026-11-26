@@ -150,7 +150,7 @@ async function pageSettings() {
     await myClaudeCard(),
     h("div", { class: "grid g3" }, h("div", { class: "card" }, form),
       h("div", { class: "stack" },
-        h("div", { class: "card" }, h("h2", {}, "Verbindungen"), status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info), status(d.assistant.ok, "Claude-Assistent", d.assistant.info),
+        h("div", { class: "card" }, h("h2", {}, "Verbindungen"), status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info), status(d.assistant.ok, "Claude in der Software (optional)", d.assistant.ok ? d.assistant.info : "Braucht einen API-Schlüssel von Anthropic. Ohne ihn nutzt jeder Claude in seiner eigenen Claude-App über den Konnektor (siehe Claude-Zugang)."),
           h("p", { class: "small muted" }, "Zugangsdaten stehen nur in der Server-Konfiguration (Umgebungsvariablen), nie in der Datenbank.")),
         await claudeAccessCard(),
         h("div", { class: "card" }, h("h2", {}, "Mein Passwort"), pwForm))));
@@ -197,12 +197,30 @@ async function claudeAccessCard() {
         h("button", { class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(cmd); toast("Befehl kopiert"); } catch (e) { toast("Bitte markieren und kopieren.", true); } } }, "Befehl kopieren")),
       h("p", { class: "small muted", style: { marginTop: "8px" } }, "Behandle den Schlüssel wie ein Passwort. Claude hat damit deine Rechte (" + ROLE[ME.user.role] + ").")));
   };
+  const con = await api("GET", "/api/connector");
+  const copyUrl = async () => { try { await navigator.clipboard.writeText(con.url); toast("Adresse kopiert"); } catch (e) { toast("Bitte markieren und kopieren.", true); } };
+  const local = /^http:\/\/(localhost|127\.0\.0\.1)/.test(con.url);
   return h("div", { class: "card" }, h("h2", {}, icon("spark"), " Claude-Zugang"),
-    h("p", { class: "small muted" }, "Mit einem persönlichen Schlüssel bedient Claude Code oder Claude Desktop diese Software: Lagebild, Routinen anlegen und starten, Freigaben, Not-Aus."),
-    d.keys.length ? h("ul", { class: "list", style: { margin: "0 -18px 10px" } }, d.keys.map((k) => h("li", {},
-      h("div", { class: "grow" }, h("div", { class: "title" }, k.name), h("div", { class: "sub" }, k.prefix, "… · erstellt ", fmtDate(k.created), " · zuletzt genutzt ", k.last_used ? fmtRel(k.last_used) : "nie")),
-      h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDanger("API-Schlüssel „" + k.name + "“ widerrufen?", "Claude verliert mit diesem Schlüssel sofort den Zugang.", "Schlüssel widerrufen"))) return; await act(() => api("DELETE", "/api/keys/" + k.id), "Widerrufen"); render(); } }, "Widerrufen")))) : null,
-    h("div", { class: "row" }, name, make), out);
+    h("p", { class: "small muted" }, "Du nutzt Claude in deiner eigenen Claude-App mit deinem Abo. Unitpool wird dort als Konnektor eingetragen. Claude hat dann deine Rechte (" + ROLE[ME.user.role] + "): Lagebild, Routinen bauen, Termine, Datenbank. Freigeben und Senden bleibt bei dir."),
+    h("h3", { style: { marginTop: "14px" } }, "In der Claude-App verbinden"),
+    h("ol", { class: "small", style: { margin: "6px 0 10px", paddingLeft: "20px", lineHeight: 1.7 } },
+      h("li", {}, "Claude öffnen → Einstellungen → Konnektoren → Eigenen Konnektor hinzufügen. Im Team-Abo macht das einmal der Inhaber für alle."),
+      h("li", {}, "Name „Unitpool“ und diese Adresse eintragen:",
+        h("div", { class: "code-row", style: { margin: "6px 0" } }, h("span", { class: "mono", style: { fontSize: "12.5px", overflowWrap: "anywhere" } }, con.url),
+          h("button", { class: "btn sm", onclick: copyUrl }, "Kopieren"))),
+      h("li", {}, "Auf „Verbinden“ klicken und dich mit deiner Unitpool-Zugangs-ID anmelden.")),
+    local ? h("p", { class: "small muted", style: { marginTop: "8px" } }, "Hinweis: Das ist eine lokale Adresse. Die Claude-App erreicht den Konnektor erst, wenn die Software auf dem Server mit HTTPS läuft.") : null,
+    h("h3", { style: { marginTop: "18px" } }, "Verbundene Claude-Apps"),
+    con.grants.length ? h("ul", { class: "list", style: { margin: "0 -18px 10px" } }, con.grants.map((g) => h("li", {},
+      h("div", { class: "grow" }, h("div", { class: "title" }, g.client_name || "Claude"), h("div", { class: "sub" }, "verbunden ", fmtDate(g.created), " · zuletzt genutzt ", g.last_used ? fmtRel(g.last_used) : "nie")),
+      h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDanger("Verbindung „" + (g.client_name || "Claude") + "“ trennen?", "Claude verliert sofort den Zugang. Neu verbinden geht jederzeit in der Claude-App.", "Trennen"))) return; await act(() => api("DELETE", "/api/connector/grants/" + g.id), "Getrennt"); render(); } }, "Trennen"))))
+      : h("p", { class: "small muted" }, "Noch keine Claude-App verbunden."),
+    h("details", { style: { marginTop: "14px" } }, h("summary", { class: "small muted" }, "Für Entwickler: Schlüssel für Claude Code"),
+      h("p", { class: "small muted", style: { marginTop: "10px" } }, "Mit einem persönlichen Schlüssel bedient Claude Code diese Software über den lokalen MCP-Server."),
+      d.keys.length ? h("ul", { class: "list", style: { margin: "0 -18px 10px" } }, d.keys.map((k) => h("li", {},
+        h("div", { class: "grow" }, h("div", { class: "title" }, k.name), h("div", { class: "sub" }, k.prefix, "… · erstellt ", fmtDate(k.created), " · zuletzt genutzt ", k.last_used ? fmtRel(k.last_used) : "nie")),
+        h("button", { class: "btn sm danger", onclick: async () => { if (!(await confirmDanger("API-Schlüssel „" + k.name + "“ widerrufen?", "Claude verliert mit diesem Schlüssel sofort den Zugang.", "Schlüssel widerrufen"))) return; await act(() => api("DELETE", "/api/keys/" + k.id), "Widerrufen"); render(); } }, "Widerrufen")))) : null,
+      h("div", { class: "row" }, name, make), out));
 }
 
 

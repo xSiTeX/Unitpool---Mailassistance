@@ -23,6 +23,7 @@
   - `smart.py`: Termin aus deutschem Satz, Überschneidungen, freie Zeiten. Feste Regeln, keine KI.
   - `agent.py`: Werkzeuge für Claude (Kalender, Team, stiller Abgleich zwischen Claude-Profilen mit Protokoll `agent_log`). Dieselben im Claude-Chat und über MCP (`/api/agent/tool`).
   - `web.py`: API, auch `/api/hub` und `/api/chat/...`.
+  - `connector.py`: Konnektor für die Claude-App der Mitarbeiter (Remote-MCP unter `/mcp`, OAuth 2.1 mit PKCE, Anmeldung mit Zugangs-ID). So nutzt jeder Claude mit seinem eigenen Abo, ohne API-Schlüssel. Werkzeuge kommen aus `mcp_server.py` und laufen über `web.dispatch` mit den Rechten des Nutzers.
   - `static/`: Oberfläche ohne Build-Schritt, eine Datei je Bereich (core, anmeldung, rahmen, start, chat, kalender, mail, verwaltung, datenbank, router). Reihenfolge in `index.html`; gemeinsame Bausteine in core.js und rahmen.js. Gestaltungsregeln (Marke, Farben, Dialoge, Handy) stehen in `.ux-profile.md`; vor Abschluss von Oberflächen-Arbeit `ux-audit` laufen lassen.
   - `assistant.py`: Claude macht Vorschläge, speichert aber nichts selbst.
 - Sicherheitsregeln, die nicht aufgeweicht werden dürfen:
@@ -39,3 +40,5 @@
   - Claude-Werkzeuge laufen mit den Rechten des Nutzers, löschen nichts und verschicken keine Mails. Der Abgleich zwischen Claude-Profilen gibt private Termine nur als „belegt“ weiter und sagt nur zu, wenn der Kollege `claude_accept` an hat und es Mo–Fr 8–18 Uhr ist.
   - Der Not-Aus blockiert jeden Versand.
   - Der Testmodus ist ab Werk an.
+  - Konnektor: Rücksprungadressen nur Claude (`claude.ai`, `claude.com`) und `localhost`; Tokens nur als Hash; Aufrufe über `/mcp` gelten wie ein API-Schlüssel (`via_key`), können also nicht freigeben.
+  - Abo-Zugänge (Claude Pro/Max/Team) nie in die Software einbauen oder auf dem Server teilen: Das verbieten die Bedingungen von Anthropic. Claude in der Software selbst nur mit `ANTHROPIC_API_KEY`.

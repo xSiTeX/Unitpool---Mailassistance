@@ -15,7 +15,7 @@ Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Z
 
 Dazu kommt die **Verwaltung** mit Team und Zugangs-IDs, Protokoll und Einstellungen.
 
-Version 0.11: Rollen mit einstellbaren Rechten (Admin, Mitarbeiter, Leser, Gast; Dev über allem). Vorher 0.10: Recruiting-Datenbank. Vorher 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
+Version 0.12: Konnektor für die Claude-App (jeder nutzt sein eigenes Claude-Abo, Anmeldung mit Zugangs-ID) und Routinen frei aus Bausteinen. Vorher 0.11: Rollen mit einstellbaren Rechten (Admin, Mitarbeiter, Leser, Gast; Dev über allem). Vorher 0.10: Recruiting-Datenbank. Vorher 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
 
 Dateien aus dem Chat liegen im Datenordner unter `files/` mit Zufallsnamen. Heruntergeladen werden sie immer als Anhang, nur Bilder (PNG, JPEG, GIF, WebP) zeigt der Browser direkt an. Wer den Chat nicht sieht, bekommt auch die Datei nicht.
 
@@ -68,7 +68,8 @@ Rollen:
 | `UNITPOOL_DATA` | Ordner für die Datenbank, Standard: `./data` |
 | `UNITPOOL_PROVIDER` | `demo` (Standard) oder `graph` für Microsoft 365 |
 | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET` | Zugang zu Microsoft 365 (siehe unten) |
-| `ANTHROPIC_API_KEY` | Zugang für den Claude-Assistenten, dazu `pip install anthropic` |
+| `UNITPOOL_PUBLIC_URL` | Öffentliche Adresse, z. B. `https://mailassistant.unitpool.de`. Daraus entsteht die Konnektor-Adresse `/mcp` für die Claude-App. |
+| `ANTHROPIC_API_KEY` | Optional: Claude direkt in der Software (Claude-Feld, Claude-Chat), kostet pro Nutzung. Ohne ihn nutzt jeder Claude über den Konnektor. Dazu `pip install anthropic` |
 | `UNITPOOL_CLAUDE_MODEL` | Standard: `claude-opus-5-5` |
 
 Geheimnisse stehen nur in diesen Variablen, nie in der Datenbank und nie im Repo.
@@ -113,9 +114,13 @@ Erinnerungen gehen als **Antwort im selben Verlauf** raus. Der Kunde sieht also 
 python -m unittest discover -s tests
 ```
 
-## Claude als Operator (MCP)
+## Claude als Operator (Konnektor und MCP)
 
-Claude Code oder Claude Desktop bedienen die Software über `unitpool_mail/mcp_server.py`. Damit kann Claude:
+**Für die Firma:** Jeder nutzt Claude in seiner eigenen Claude-App mit seinem eigenen Abo. Unitpool wird dort als
+Konnektor eingetragen (Adresse `https://<domain>/mcp`), jeder meldet sich mit seiner Zugangs-ID an. Ein API-Schlüssel von
+Anthropic ist dafür nicht nötig. Einrichtung: [ANLEITUNG-CLAUDE-KONNEKTOR.md](ANLEITUNG-CLAUDE-KONNEKTOR.md).
+
+**Für Entwickler:** Claude Code bedient die Software auch über `unitpool_mail/mcp_server.py` mit einem persönlichen Schlüssel. In beiden Fällen kann Claude:
 - das Lagebild abrufen,
 - Routinen vorab testen, anlegen, ändern und starten,
 - Freigaben senden, als Entwurf ablegen oder verwerfen (senden erst nach ausdrücklichem Ja),

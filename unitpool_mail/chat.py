@@ -323,7 +323,8 @@ def _answer(user, ch):
     try:
         ok, why = assistant.available()
         if not ok:
-            bot_post(cid, "Ich bin hier noch nicht eingerichtet (%s). Ein Admin kann das auf dem Server nachholen." % why)
+            bot_post(cid, "Ich bin in der Software selbst nicht eingerichtet (%s). Nutze Claude in deiner eigenen Claude-App: "
+                          "Unitpool ist dort als Konnektor verbunden (Einstellungen → Claude-Zugang)." % why)
             return
         hist = db.q("SELECT author, body, bot FROM messages WHERE channel_id=? ORDER BY id DESC LIMIT 30", (cid,))
         hist.reverse()

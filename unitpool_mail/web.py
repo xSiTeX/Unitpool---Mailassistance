@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 from urllib.parse import quote, unquote
 
-from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, db, engine, providers, recruit, smart
+from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, connector, db, engine, mcp_server, plans, providers, recruit, smart
 
 COOKIE = "up_session"
 SETUP_TOKEN = None
@@ -47,7 +47,7 @@ AREAS = [("/api/rc/", "datenbank"), ("/api/calendar", "kalender"), ("/api/chat",
          ("/api/team", "team"), ("/api/members", "team"), ("/api/users/", "team"), ("/api/invites", "team"),
          ("/api/rights", "rechte"), ("/api/killswitch", "notaus"), ("/api/audit", "protokoll"),
          ("/api/settings", "einstellungen"), ("/api/backup", "einstellungen"), ("/api/digest", "einstellungen"),
-         ("/api/agent/", "claude"), ("/api/keys", "claude"),
+         ("/api/agent/", "claude"), ("/api/keys", "claude"), ("/api/connector", "claude"),
          ("/api/overview", "mail"), ("/api/routines", "mail"), ("/api/templates", "mail"), ("/api/runs", "mail"),
          ("/api/outbox", "mail"), ("/api/contacts", "mail"), ("/api/assistant", "mail")]
 
@@ -530,6 +530,17 @@ def key_create(h, user, b, q):
 @route("DELETE", r"/api/keys/(\d+)", "viewer")
 def key_delete(h, user, b, q, kid):
     auth.revoke_api_key(user, kid)
+    return {"ok": True}
+
+
+@route("GET", "/api/connector", "viewer")
+def connector_info(h, user, b, q):
+    return {"url": connector.mcp_url(h.headers), "grants": connector.grants_of(user)}
+
+
+@route("DELETE", r"/api/connector/grants/(\d+)", "viewer")
+def connector_revoke(h, user, b, q, gid):
+    connector.revoke_grant(user, gid)
     return {"ok": True}
 
 
@@ -1038,6 +1049,40 @@ def assistant_call(h, user, b, q):
 
 
 # ================================================================ Server
+def dispatch(h, method, path, query, user, body):
+    """Passende Route suchen, Rechte prüfen, ausführen. Auch für Aufrufe aus dem Konnektor (/mcp)."""
+    for m, rx, role, fn in ROUTES:
+        hit = rx.match(path)
+        if m == method and hit:
+            if role:
+                need(user, role, method, path)
+            args = [int(a) if a and a.isdigit() else a for a in hit.groups()]
+            return fn(h, user, body, parse_qs(query), *args)
+    raise ApiError("Unbekannte Adresse.", 404)
+
+
+class KeyCaller:
+    """Steht für einen Aufruf über den Konnektor: gilt wie ein API-Schlüssel (kann also z. B. nichts freigeben)."""
+    via_key = True
+
+    def __init__(self, handler):
+        self.headers, self.client_address, self.extra_headers = handler.headers, handler.client_address, []
+
+
+def internal_call(handler, user):
+    """Für mcp_server.call: Werkzeug-Aufrufe direkt an die API, mit den Rechten des verbundenen Nutzers."""
+    def call(method, path, body=None):
+        url = urlparse(path)
+        try:
+            res = dispatch(KeyCaller(handler), method, url.path, url.query, user, body or {})
+        except (ApiError, auth.AuthError, engine.RoutineError, compose.TemplateError, plans.PlanError) as e:
+            raise mcp_server.ApiError(str(e))
+        if isinstance(res, FileResponse):
+            raise mcp_server.ApiError("Dateien gehen über Claude nicht.")
+        return json.loads(json.dumps(res, ensure_ascii=False))
+    return call
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Unitpool-Mailassistant/" + VERSION
     protocol_version = "HTTP/1.1"
@@ -1094,6 +1139,8 @@ class Handler(BaseHTTPRequestHandler):
     def handle_any(self, method):
         self.extra_headers = []
         url = urlparse(self.path)
+        if url.path == "/mcp" or url.path.startswith(("/oauth/", "/.well-known/")):
+            return self.handle_connector(method, url)
         try:
             if method == "GET" and not url.path.startswith("/api/"):
                 if not self.static(url.path):
@@ -1130,22 +1177,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError("API-Schlüssel ungültig oder widerrufen.", 401)
             else:
                 user = auth.user_for(self.token())
-            for m, rx, role, fn in ROUTES:
-                hit = rx.match(url.path)
-                if m == method and hit:
-                    if role:
-                        need(user, role, method, url.path)
-                    args = [int(a) if a and a.isdigit() else a for a in hit.groups()]
-                    res = fn(self, user, body, parse_qs(url.query), *args)
-                    if isinstance(res, FileResponse):
-                        disp = "inline" if res.inline else "attachment"
-                        self.extra_headers.append(("Content-Disposition", "%s; filename*=UTF-8''%s" % (disp, quote(res.name))))
-                        self.extra_headers.append(("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox"))
-                        self.send(200, res.data, res.ctype)
-                    else:
-                        self.send(200, res)
-                    return
-            raise ApiError("Unbekannte Adresse.", 404)
+            res = dispatch(self, method, url.path, url.query, user, body)
+            if isinstance(res, FileResponse):
+                disp = "inline" if res.inline else "attachment"
+                self.extra_headers.append(("Content-Disposition", "%s; filename*=UTF-8''%s" % (disp, quote(res.name))))
+                self.extra_headers.append(("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox"))
+                self.send(200, res.data, res.ctype)
+            else:
+                self.send(200, res)
         except ApiError as e:
             self.send(e.code, {"error": str(e)})
         except (auth.AuthError, engine.RoutineError, compose.TemplateError) as e:
@@ -1153,6 +1192,91 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             traceback.print_exc()
             self.send(500, {"error": "Interner Fehler. Details stehen im Server-Fenster."})
+
+    def handle_connector(self, method, url):
+        """Konnektor für die Claude-App: OAuth-Anmeldung und MCP unter /mcp."""
+        path = url.path
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > 1_000_000:
+                return self.send(413, {"error": "request_too_large"})
+            raw = self.rfile.read(n) if n else b""
+            if path.startswith("/.well-known/oauth-protected-resource") and method == "GET":
+                return self.send(200, connector.resource_metadata(self.headers))
+            if path in ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration") and method == "GET":
+                return self.send(200, connector.server_metadata(self.headers))
+            if path == "/oauth/register" and method == "POST":
+                try:
+                    body = json.loads(raw.decode("utf-8") or "{}")
+                except ValueError:
+                    raise connector.OAuthError("invalid_client_metadata", "Ungültiges JSON.")
+                if not isinstance(body, dict):
+                    raise connector.OAuthError("invalid_client_metadata", "Ungültige Anfrage.")
+                return self.send(201, connector.register(body))
+            if path == "/oauth/authorize":
+                return self.oauth_authorize(method, url, raw)
+            if path == "/oauth/token" and method == "POST":
+                self.extra_headers.append(("Pragma", "no-cache"))
+                return self.send(200, connector.token(connector.parse_form(raw, self.headers.get("Content-Type"))))
+            if path == "/mcp":
+                return self.mcp(method, raw)
+            return self.send(404, {"error": "not_found"})
+        except connector.OAuthError as e:
+            return self.send(e.code, {"error": e.error, "error_description": e.description})
+        except Exception:
+            traceback.print_exc()
+            return self.send(500, {"error": "server_error"})
+
+    def oauth_authorize(self, method, url, raw):
+        issuer = connector.base_url(self.headers)
+        params = {k: v[0] for k, v in parse_qs(url.query).items()} if method == "GET" else connector.parse_form(raw, "")
+        try:
+            c, _ = connector.check_authorize(params)
+        except connector.OAuthError as e:
+            return self.send(400, connector.error_page(e.description), "text/html; charset=utf-8")
+        if method == "GET":
+            return self.send(200, connector.page(params, c["name"]), "text/html; charset=utf-8")
+        if method != "POST":
+            return self.send(405, {"error": "method_not_allowed"})
+        if params.get("decision") == "deny":
+            target = connector.deny(params, issuer)
+        else:
+            try:
+                target = connector.approve(params, params.get("access_id"), self.client_address[0], issuer)
+            except auth.AuthError as e:
+                return self.send(200, connector.page(params, c["name"], str(e)), "text/html; charset=utf-8")
+        self.extra_headers.append(("Location", target))
+        return self.send(302, b"", "text/plain; charset=utf-8")
+
+    def mcp(self, method, raw):
+        if not connector.origin_ok(self.headers):
+            return self.send(403, {"error": "origin_not_allowed"})
+        authz = self.headers.get("Authorization") or ""
+        tok = authz[7:].strip() if authz.lower().startswith("bearer ") else ""
+        user = connector.user_for_token(tok)
+        if not user:
+            self.extra_headers.append(("WWW-Authenticate", connector.www_authenticate(self.headers, "invalid_token" if tok else None)))
+            return self.send(401, {"error": "invalid_token" if tok else "unauthorized"})
+        if not auth.has(user, "claude"):
+            return self.send(403, {"error": "insufficient_scope", "error_description": "Konto darf Claude nicht nutzen."})
+        if method != "POST":
+            self.extra_headers.append(("Allow", "POST"))
+            return self.send(405, {"error": "method_not_allowed"})
+        try:
+            msg = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            return self.send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
+        mcp_server._local.dispatch = internal_call(self, user)
+        try:
+            if isinstance(msg, list):
+                out = [r for r in (mcp_server.handle(m) for m in msg if isinstance(m, dict)) if r is not None]
+            else:
+                out = mcp_server.handle(msg) if isinstance(msg, dict) else None
+        finally:
+            mcp_server._local.dispatch = None
+        if not out:
+            return self.send(202, b"", "application/json")
+        return self.send(200, out)
 
     def do_GET(self):
         self.handle_any("GET")

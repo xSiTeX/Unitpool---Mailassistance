@@ -59,7 +59,7 @@ async function pageRoutines() {
   return h("div", {},
     pageHead("Routinen", "Wiederkehrende Abläufe. Feste Regeln suchen die Fälle, Claude hilft beim Anlegen.",
       can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null),
-    can("staff") ? claudeBox() : null, h("div", { style: { height: "16px" } }), list);
+    can("staff") ? (ME.assistant.ok ? claudeBox() : claudeAppHint()) : null, h("div", { style: { height: "16px" } }), list);
 }
 
 function claudeBox() {
@@ -79,6 +79,13 @@ function claudeBox() {
     h("p", { class: "muted small" }, "Beschreib in normalen Worten, was passieren soll: wer wann welche Mail bekommt, in Stufen, im Abstand, einmalig oder als Bericht. Claude baut die Routine. Sie läuft erst, wenn du sie freigibst. Das geht auch im ",
       h("a", { href: "#/chat/claude" }, "Claude-Chat"), "."),
     ta, h("div", { class: "row", style: { marginTop: "10px" } }, btn, ME.assistant.ok ? null : h("span", { class: "small muted" }, "Claude ist hier noch nicht verbunden: ", ME.assistant.info)), out);
+}
+
+// Ohne API-Schlüssel auf dem Server: Routinen beschreibt man Claude in der eigenen Claude-App (Konnektor Unitpool).
+function claudeAppHint() {
+  return h("div", { class: "card claude" }, h("h2", {}, icon("spark"), " Mit Claude erstellen"),
+    h("p", { class: "muted small", style: { margin: 0 } }, "Beschreib die Routine Claude in deiner Claude-App, zum Beispiel: „Kandidaten, die beim Kunden vorgestellt sind, bekommen nach 7 Tagen einen Zwischenstand.“ Claude baut sie hier als „nicht freigegeben“, du prüfst sie und gibst sie frei. Verbinden: ",
+      h("a", { href: "#/einstellungen" }, "Einstellungen → Claude-Zugang"), "."));
 }
 
 // Routine nach Bauplan: Wann · An wen · Stufen · Stopp · Was passiert. Dieselben Bausteine nutzt Claude (routine_bauen).

@@ -9,6 +9,7 @@ zu dem der Schlüssel gehört (Admin, Mitarbeiter oder Leser). Nur Python-Standa
 import json
 import os
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -43,7 +44,14 @@ class ApiError(Exception):
     pass
 
 
+# Läuft der MCP-Teil im Server selbst (Konnektor /mcp), gehen Aufrufe direkt an die API, ohne HTTP und ohne Schlüssel.
+_local = threading.local()
+
+
 def call(method, path, body=None):
+    direct = getattr(_local, "dispatch", None)
+    if direct:
+        return direct(method, path, body)
     if not KEY:
         raise ApiError("UNITPOOL_API_KEY fehlt. Schlüssel in der Software unter Einstellungen → Claude-Zugang erzeugen.")
     data = json.dumps(body).encode() if body is not None else None
