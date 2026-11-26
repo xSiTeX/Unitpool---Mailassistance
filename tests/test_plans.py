@@ -117,6 +117,16 @@ class PlanTests(Base):
         self.assertFalse(db.q("SELECT id FROM outbox"))                       # keine Mails
         self.assertEqual(engine.get_routine(r["id"])["status"], "paused")    # einmalig: danach fertig
 
+    def test_rejected_routine_leaves_no_template(self):
+        from unitpool_mail import agent
+        before = db.one("SELECT COUNT(*) AS n FROM templates")["n"]
+        out = agent.run(self.admin, "routine_bauen", {
+            "name": "Zu schnell", "wann": {"art": "intervall", "alle": 10, "einheit": "sekunden"},
+            "wen": {"art": "adressen", "adressen": ["a@example.org"]}, "stufen": [{"mailtext": "Hallo", "betreff": "Hallo"}],
+            "wiederholen": True, "stopp": {"nach_mails": 5}})
+        self.assertIn("60 Sekunden", out)
+        self.assertEqual(db.one("SELECT COUNT(*) AS n FROM templates")["n"], before)
+
     def test_validation(self):
         bad = [({"wann": {"art": "intervall", "alle": 1, "einheit": "sekunden"}, "wen": {"art": "adressen", "adressen": ["a@b.de"]},
                  "stufen": [{"vorlage_id": self.tpl}]}, "Abstand"),

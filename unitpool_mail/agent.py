@@ -321,30 +321,36 @@ def _run(user, name, a):
 def build_routine(user, a):
     from . import assistant
     name = (a.get("name") or "").strip()
-    stages = []
-    for i, st in enumerate(a.get("stufen") or []):
-        if (st.get("mailtext") or "").strip():
-            tid = assistant.save_template({"name": "%s – Stufe %d" % (name or "Routine", i + 1) if len(a.get("stufen")) > 1 else name or "Routine",
-                                           "subject": st.get("betreff") or "{{betreff}}", "body": st["mailtext"].strip()}, user)
-        elif st.get("vorlage"):
-            t = db.one("SELECT id FROM templates WHERE lower(name)=lower(?)", (st["vorlage"],))
-            if not t:
-                names = ", ".join(x["name"] for x in db.q("SELECT name FROM templates ORDER BY name"))
-                raise ToolError("Vorlage „%s“ gibt es nicht. Vorhanden: %s" % (st["vorlage"], names))
-            tid = t["id"]
-        else:
-            raise ToolError("Stufe %d braucht eine Vorlage oder einen mailtext." % (i + 1))
-        stages.append({"nach_tagen": st.get("nach_tagen") or 0, "vorlage_id": tid})
-    plan = {"wann": a.get("wann") or {}, "wen": a.get("wen") or {}, "stufen": stages, "wiederholen": bool(a.get("wiederholen")),
-            "stopp": a.get("stopp") or {}, "aktion": a.get("aktion") or "mail"}
-    data = {"name": name, "kind": "plan", "plan": plan, "mode": a.get("modus") or "review", "daily_limit": a.get("tageslimit") or 20}
-    rid = a.get("routine_id")
-    if rid and not db.one("SELECT id FROM routines WHERE id=? AND status!='deleted'", (int(rid),)):
-        raise ToolError("Routine #%s gibt es nicht." % rid)
+    stages, new_tpls = [], []   # neu angelegte Vorlagen: werden wieder entfernt, wenn die Routine abgelehnt wird
     try:
-        r = engine.save_routine(data, user, int(rid) if rid else None)
-    except assistant.AssistantError as e:
-        raise ToolError(str(e))
+        for i, st in enumerate(a.get("stufen") or []):
+            if (st.get("mailtext") or "").strip():
+                tid = assistant.save_template({"name": "%s – Stufe %d" % (name or "Routine", i + 1) if len(a.get("stufen")) > 1 else name or "Routine",
+                                               "subject": st.get("betreff") or "{{betreff}}", "body": st["mailtext"].strip()}, user)
+                new_tpls.append(tid)
+            elif st.get("vorlage"):
+                t = db.one("SELECT id FROM templates WHERE lower(name)=lower(?)", (st["vorlage"],))
+                if not t:
+                    names = ", ".join(x["name"] for x in db.q("SELECT name FROM templates ORDER BY name"))
+                    raise ToolError("Vorlage „%s“ gibt es nicht. Vorhanden: %s" % (st["vorlage"], names))
+                tid = t["id"]
+            else:
+                raise ToolError("Stufe %d braucht eine Vorlage oder einen mailtext." % (i + 1))
+            stages.append({"nach_tagen": st.get("nach_tagen") or 0, "vorlage_id": tid})
+        plan = {"wann": a.get("wann") or {}, "wen": a.get("wen") or {}, "stufen": stages, "wiederholen": bool(a.get("wiederholen")),
+                "stopp": a.get("stopp") or {}, "aktion": a.get("aktion") or "mail"}
+        data = {"name": name, "kind": "plan", "plan": plan, "mode": a.get("modus") or "review", "daily_limit": a.get("tageslimit") or 20}
+        rid = a.get("routine_id")
+        if rid and not db.one("SELECT id FROM routines WHERE id=? AND status!='deleted'", (int(rid),)):
+            raise ToolError("Routine #%s gibt es nicht." % rid)
+        try:
+            r = engine.save_routine(data, user, int(rid) if rid else None)
+        except assistant.AssistantError as e:
+            raise ToolError(str(e))
+    except Exception:
+        for tid in new_tpls:
+            db.x("DELETE FROM templates WHERE id=? AND NOT EXISTS (SELECT 1 FROM routines WHERE template_id=?)", (tid, tid))
+        raise
     db.audit(user, "Routine von Claude gebaut", r["name"])
     lines = ["Routine #%d „%s“ %s, NICHT freigegeben (läuft erst nach Freigabe in der Software unter Mail → Routinen)."
              % (r["id"], r["name"], "geändert" if rid else "angelegt"), r["summary"]]
