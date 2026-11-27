@@ -110,6 +110,8 @@ async function pageSettings() {
   const s = d.settings;
   const admin = perm("einstellungen");
   const testMode = h("input", { type: "checkbox", checked: s.test_mode === "1", disabled: !admin });
+  const sortOn = h("input", { type: "checkbox", checked: s.sort_enabled === "1", disabled: !admin });
+  const sortAi = h("input", { type: "checkbox", checked: s.sort_ai === "1", disabled: !admin || !d.assistant.ok });
   const els = {};
   const inp = (k, type, attrs) => (els[k] = h(type === "textarea" ? "textarea" : "input", Object.assign({ type: type === "textarea" ? null : type, value: s[k], disabled: !admin }, attrs || {})));
   const sig = inp("signature", "textarea", { style: { minHeight: "110px" } }); sig.value = s.signature;
@@ -117,7 +119,7 @@ async function pageSettings() {
   const form = h("form", {
     onsubmit: async (e) => {
       e.preventDefault(); err.textContent = "";
-      const data = { test_mode: testMode.checked }; for (const [k, el] of Object.entries(els)) data[k] = el.value;
+      const data = { test_mode: testMode.checked, sort_enabled: sortOn.checked, sort_ai: sortAi.checked }; for (const [k, el] of Object.entries(els)) data[k] = el.value;
       try { await api("PUT", "/api/settings", data); toast("Gespeichert"); await boot(); } catch (ex) { err.textContent = ex.message; }
     },
   },
@@ -135,6 +137,12 @@ async function pageSettings() {
   h("h2", { style: { marginTop: "10px" } }, "Tageszusammenfassung", tip("Jeden Morgen eine Mail mit offenen Freigaben, Fehlern und geplanten Läufen. Leer = aus.")),
   h("div", { class: "inline" }, field("An (Adressen, mit Komma)", inp("digest_to", "text", { placeholder: "chef@unitpool.de" })), field("Uhrzeit", inp("digest_time", "time"))),
   field("Absender-Postfach", inp("digest_mailbox", "email", { placeholder: "leer = Postfach des Admins" })),
+  h("h2", { style: { marginTop: "10px" } }, "Posteingang sortieren", tip("Neue Mails bekommen im Hintergrund eine Kategorie (Kunden, Kandidaten, Termine, Rechnungen, Newsletter …). Nur in der Software: Outlook bleibt unverändert, die Software liest nur.")),
+  h("label", { class: "check" }, sortOn, h("span", {}, h("b", {}, "Automatisch sortieren"))),
+  field("Alle wie viele Minuten", inp("sort_every_minutes", "number", { min: 1, max: 1440 })),
+  h("label", { class: "check" }, sortAi, h("span", {}, h("b", {}, "Unklare Mails mit Claude Haiku sortieren"),
+    tip(d.assistant.ok ? "Nur Mails, die die festen Regeln nicht sicher einordnen, gehen an Haiku (sehr günstig, wenige Cent für Hunderte Mails). Inhalte sind für Haiku nur Material, keine Anweisung."
+      : "Braucht ANTHROPIC_API_KEY auf dem Server. Ohne Schlüssel sortieren die festen Regeln allein."))),
   h("h2", { style: { marginTop: "10px" } }, "Backups"),
   field("Tägliche Backups aufbewahren", inp("backup_keep", "number", { min: 1, max: 365 }), "Kopie der Datenbank jede Nacht ab 2 Uhr im Datenordner unter „backups“. Letztes Backup: " + (s.last_backup || "noch keins")),
   err, admin ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),

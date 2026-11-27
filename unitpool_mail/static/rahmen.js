@@ -11,7 +11,7 @@ const APPS = [
   { id: "admin", short: "Mehr", label: "Verwaltung", icon: "gear", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen" },
 ];
 const SUBNAV = {
-  mail: [["#/mail", "Übersicht", "viewer"], ["#/mail/routinen", "Routinen", "viewer"], ["#/mail/freigaben", "Freigaben", "viewer"],
+  mail: [["#/mail", "Übersicht", "viewer"], ["#/mail/posteingang", "Posteingang", "viewer"], ["#/mail/routinen", "Routinen", "viewer"], ["#/mail/freigaben", "Freigaben", "viewer"],
     ["#/mail/laeufe", "Läufe", "viewer"], ["#/mail/vorlagen", "Vorlagen", "viewer"], ["#/mail/kontakte", "Kontakte", "viewer"]],
   db: [["#/datenbank", "Übersicht", "viewer"], ["#/datenbank/kandidaten", "Kandidaten", "viewer"], ["#/datenbank/auftraege", "Aufträge", "viewer"],
     ["#/datenbank/kunden", "Kunden", "viewer"]],

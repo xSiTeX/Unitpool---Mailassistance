@@ -340,6 +340,42 @@ async function pageRoutineDetail(id) {
     h("div", { style: { marginTop: "16px" } }, previewBox));
 }
 
+// ------------------------------------------------------------ Posteingang (sortiert)
+const SORT_SOURCE = { regel: "Regel", haiku: "Haiku", hand: "von Hand" };
+async function pageInbox() {
+  const cat = new URLSearchParams(location.hash.split("?")[1] || "").get("cat") || "";
+  const d = await api("GET", "/api/inbox" + (cat ? "?cat=" + encodeURIComponent(cat) : ""));
+  scheduleRefresh(60000);
+  const total = Object.values(d.counts).reduce((a, b) => a + b, 0);
+  const canEdit = perm("mail.bearbeiten");
+  const run = async () => { const r = await act(() => api("POST", "/api/inbox/run")); toast(r.new ? r.new + " neue Mails sortiert" : "Keine neuen Mails"); render(true); };
+  const chips = [["", "Alle", total], ...d.categories.filter((c) => d.counts[c.key]).map((c) => [c.key, c.label, d.counts[c.key]])];
+  const rows = d.items.map((m) => {
+    const sel = h("select", { "aria-label": "Kategorie", disabled: !canEdit, class: "sm", style: { width: "auto" },
+      onchange: async () => {
+        const r = await act(() => api("PUT", "/api/inbox/" + m.id, { category: sel.value, remember: true }));
+        toast("Gemerkt: Mails von " + (m.from_email || "diesem Absender") + " landen künftig in „" + r.label + "“" + (r.moved ? " (" + r.moved + " weitere umsortiert)" : ""));
+        render(true);
+      } }, d.categories.map((c) => h("option", { value: c.key, selected: c.key === m.category ? "" : null }, c.label)));
+    return h("li", { style: { flexWrap: "wrap" } },
+      h("div", { class: "grow", style: { minWidth: "220px" } },
+        h("div", { class: "title" }, m.from_name || m.from_email || "(ohne Absender)", m.from_name ? h("span", { class: "small muted" }, " ", m.from_email) : null),
+        h("div", { class: "sub" }, m.subject || "(ohne Betreff)", " · ", fmtDT(m.at)),
+        m.preview ? h("div", { class: "small muted", style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "640px" } }, m.preview) : null),
+      h("span", { class: "small muted", title: m.reason || "" }, SORT_SOURCE[m.source] || m.source), sel);
+  });
+  const aiNote = d.ai.on && d.ai.available ? "Unklare Mails sortiert Claude Haiku." : d.ai.available ? "Haiku ist aus (Einstellungen)." : "Feste Regeln sortieren, Haiku braucht einen API-Schlüssel.";
+  return h("div", {},
+    pageHead("Posteingang", tip("Neue Mails bekommen im Hintergrund eine Kategorie. Nur in der Software: Outlook bleibt unverändert. ",
+      "Falsch einsortiert? Kategorie ändern: Die Software merkt sich den Absender. ", aiNote),
+      canEdit ? h("button", { class: "btn", onclick: run }, "Jetzt sortieren") : null),
+    !d.enabled ? h("div", { class: "card", style: { marginBottom: "16px" } }, "Die automatische Sortierung ist ausgeschaltet (Einstellungen → Posteingang sortieren).") : null,
+    h("div", { class: "tabs", role: "tablist", style: { flexWrap: "wrap" } }, chips.map(([k, l, n]) => h("a", { href: "#/mail/posteingang" + (k ? "?cat=" + k : ""),
+      class: k === cat ? "on" : null, role: "tab", "aria-selected": k === cat ? "true" : "false" }, l, h("span", { class: "small muted", style: { marginLeft: "6px" } }, n)))),
+    h("div", { class: "card flush" }, rows.length ? h("ul", { class: "list" }, rows)
+      : emptyState(total ? "Hier ist nichts" : "Noch nichts sortiert", total ? "" : "Neue Mails erscheinen nach dem nächsten Hintergrund-Lauf.", !total && canEdit ? h("button", { class: "btn", onclick: run }, "Jetzt sortieren") : null)));
+}
+
 // ------------------------------------------------------------ Freigaben
 async function pageOutbox() {
   const status = new URLSearchParams(location.hash.split("?")[1] || "").get("status") || "pending";

@@ -15,7 +15,7 @@ Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Z
 
 Dazu kommt die **Verwaltung** mit Team und Zugangs-IDs, Protokoll und Einstellungen.
 
-Version 0.12: Konnektor für die Claude-App (jeder nutzt sein eigenes Claude-Abo, Anmeldung mit Zugangs-ID) und Routinen frei aus Bausteinen. Vorher 0.11: Rollen mit einstellbaren Rechten (Admin, Mitarbeiter, Leser, Gast; Dev über allem). Vorher 0.10: Recruiting-Datenbank. Vorher 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
+Version 0.14: Posteingang sortiert sich im Hintergrund (Kunden, Kandidaten, Bewerbungen, Termine, Rechnungen, Newsletter …), lernt aus Korrekturen, unklare Mails optional mit Claude Haiku; Newsletter und No-Reply-Mails zählen nie als Antwort. Vorher 0.13: Postfach-Regeln für Routinen und Mail-Format je Mitarbeiter. Vorher 0.12: Konnektor für die Claude-App (jeder nutzt sein eigenes Claude-Abo, Anmeldung mit Zugangs-ID) und Routinen frei aus Bausteinen. Vorher 0.11: Rollen mit einstellbaren Rechten (Admin, Mitarbeiter, Leser, Gast; Dev über allem). Vorher 0.10: Recruiting-Datenbank. Vorher 0.9: Claude legt Termine an (im Claude-Chat der Software und über MCP), Claude-Profile der Mitarbeiter schreiben sich gegenseitig, Termine per Satz mit Überschneidungs-Prüfung und freien Zeiten, Erinnerungen (Glocke, Desktop-Hinweis, Claude-Nachricht), neue Rolle Entwickler, Not-Aus nur für Admins und Entwickler.
 
 Dateien aus dem Chat liegen im Datenordner unter `files/` mit Zufallsnamen. Heruntergeladen werden sie immer als Anhang, nur Bilder (PNG, JPEG, GIF, WebP) zeigt der Browser direkt an. Wer den Chat nicht sieht, bekommt auch die Datei nicht.
 
@@ -71,6 +71,7 @@ Rollen:
 | `UNITPOOL_PUBLIC_URL` | Öffentliche Adresse, z. B. `https://mailassistant.unitpool.de`. Daraus entsteht die Konnektor-Adresse `/mcp` für die Claude-App. |
 | `ANTHROPIC_API_KEY` | Optional: Claude direkt in der Software (Claude-Feld, Claude-Chat), kostet pro Nutzung. Ohne ihn nutzt jeder Claude über den Konnektor. Dazu `pip install anthropic` |
 | `UNITPOOL_CLAUDE_MODEL` | Standard: `claude-opus-5-5` |
+| `UNITPOOL_SORT_MODEL` | Modell für unklare Mails beim Sortieren, Standard: `claude-haiku-5-5` (nur mit `ANTHROPIC_API_KEY` und Admin-Schalter) |
 
 Geheimnisse stehen nur in diesen Variablen, nie in der Datenbank und nie im Repo.
 
@@ -124,6 +125,15 @@ Routinen aus dem Postfach lassen sich frei aus Regeln bauen, zum Beispiel für d
 - **Unklar?** Dann kein Entwurf, sondern ein Hinweis „Bitte selbst prüfen“.
 
 Jede Mail wird im Format des Absenders gesetzt (Einstellungen → Meine Mails): DIN 5008, Schrift und Größe, Anrede-Stil, Gruß, Name und Signatur.
+
+## Posteingang sortieren
+
+Unter Mail → Posteingang bekommt jede neue Mail im Hintergrund eine Kategorie: Kandidaten, Bewerbungen, Kunden, Termine, Rechnungen, Intern, Sonstiges, Benachrichtigungen, Newsletter & Werbung, Abwesend & Unzustellbar. Das passiert nur in der Software, Outlook bleibt unverändert (die Software liest nur).
+
+- **Feste Regeln zuerst:** Kandidaten und Kunden aus der Recruiting-Datenbank, eigene Domain, Abwesenheitsnotizen, No-Reply-Absender, Abmelde-Links, Stichworte im Betreff. An 3.000 echten Mails geprüft: gut 90 % sicher eingeordnet, kein Mensch als Newsletter erkannt.
+- **Lernt:** Wer eine Mail von Hand umsortiert, legt eine Regel für den Absender an; frühere und künftige Mails folgen ihr.
+- **Haiku optional:** Nur Mails, die die Regeln nicht sicher einordnen, gehen an Claude Haiku (Einstellungen → Posteingang sortieren, braucht `ANTHROPIC_API_KEY`). Mailinhalte sind für Haiku nur Material, nie Anweisung. Fehler oder kein Schlüssel: Die Regel bleibt.
+- Jeder sieht nur sein eigenes Postfach, Admins und Entwickler auf Wunsch andere.
 
 ## Claude als Operator (Konnektor und MCP)
 

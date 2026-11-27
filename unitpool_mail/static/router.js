@@ -6,6 +6,7 @@ const ROUTES = [
   [/^#?\/?$/, pageHub, "#/", "hub"],
   [/^#\/chat(?:\/(\w+))?$/, pageChat, "#/chat", "chat"],
   [/^#\/mail$/, pageOverview, "#/mail", "mail"],
+  [/^#\/mail\/posteingang$/, pageInbox, "#/mail/posteingang", "mail"],
   [/^#\/mail\/routinen$/, pageRoutines, "#/mail/routinen", "mail"],
   [/^#\/mail\/routinen\/neu/, () => pageRoutineForm(null), "#/mail/routinen", "mail"],
   [/^#\/mail\/routinen\/(\d+)\/bearbeiten$/, (m) => pageRoutineForm(Number(m[1])), "#/mail/routinen", "mail"],

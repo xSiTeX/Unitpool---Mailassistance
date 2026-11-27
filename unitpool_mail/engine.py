@@ -741,8 +741,8 @@ class Scheduler(threading.Thread):
 
     def tick(self, now=None):
         now = now or db.now()
-        from . import calendar_   # Termin-Erinnerungen laufen auch bei Not-Aus (der stoppt nur Mails)
-        for job in (daily_backup, daily_digest, calendar_.due_reminders):
+        from . import calendar_, sorting   # Erinnerungen und Sortierung laufen auch bei Not-Aus (der stoppt nur Mails)
+        for job in (daily_backup, daily_digest, calendar_.due_reminders, sorting.tick):
             try:
                 job(now)
             except Exception as e:   # Nebenaufgaben dürfen den Zeitplan nie anhalten

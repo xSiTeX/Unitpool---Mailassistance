@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 from urllib.parse import quote, unquote
 
-from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, connector, db, engine, mcp_server, plans, providers, recruit, smart
+from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, connector, db, engine, mcp_server, plans, providers, recruit, smart, sorting
 
 COOKIE = "up_session"
 SETUP_TOKEN = None
@@ -49,7 +49,7 @@ AREAS = [("/api/rc/", "datenbank"), ("/api/calendar", "kalender"), ("/api/chat",
          ("/api/settings", "einstellungen"), ("/api/backup", "einstellungen"), ("/api/digest", "einstellungen"),
          ("/api/agent/", "claude"), ("/api/keys", "claude"), ("/api/connector", "claude"),
          ("/api/overview", "mail"), ("/api/routines", "mail"), ("/api/templates", "mail"), ("/api/runs", "mail"),
-         ("/api/outbox", "mail"), ("/api/contacts", "mail"), ("/api/assistant", "mail"), ("/api/mailprefs", "mail")]
+         ("/api/outbox", "mail"), ("/api/contacts", "mail"), ("/api/assistant", "mail"), ("/api/mailprefs", "mail"), ("/api/inbox", "mail")]
 
 
 def required_perm(method, path, role):
@@ -550,6 +550,40 @@ def mailprefs_get(h, user, b, q):
     return {"prefs": compose.user_prefs(user["id"]), "defaults": compose.default_prefs(), "styles": compose.SALUTATION_STYLES}
 
 
+@route("GET", "/api/inbox", "viewer")
+def inbox_get(h, user, b, q):
+    """Sortierter Posteingang (nur in der Software, Outlook bleibt unverändert)."""
+    try:
+        return sorting.listing(user, (q.get("cat") or [None])[0] or None, (q.get("mailbox") or [None])[0] or None)
+    except PermissionError as e:
+        raise ApiError(str(e), 403)
+
+
+@route("PUT", r"/api/inbox/(\d+)", "viewer")
+def inbox_move(h, user, b, q, sid):
+    try:
+        return sorting.recategorize(user, int(sid), body_str(b, "category"), b.get("remember", True) is not False)
+    except PermissionError as e:
+        raise ApiError(str(e), 403)
+    except (ValueError, LookupError) as e:
+        raise ApiError(str(e))
+
+
+@route("POST", "/api/inbox/run", "viewer")
+def inbox_run(h, user, b, q):
+    """Jetzt sortieren: nur das eigene Postfach (beim persönlichen Outlook das angemeldete Konto)."""
+    p = providers.get()
+    boxes = sorting.mailboxes(p)
+    mb = sorting.own_mailbox(user)
+    if mb not in boxes and not (auth.is_admin(user) or user["role"] == "dev"):
+        raise ApiError("Für dein Postfach ist kein Mail-Zugang eingerichtet.")
+    try:
+        res = [sorting.sort_mailbox(x, p) for x in (boxes if mb not in boxes else [mb])]
+    except providers.ProviderError as e:
+        raise ApiError("Postfach nicht lesbar: %s" % e)
+    return {"results": res, "new": sum(r["new"] for r in res)}
+
+
 @route("PUT", "/api/mailprefs", "viewer")
 def mailprefs_put(h, user, b, q):
     try:
@@ -993,7 +1027,8 @@ def user_update(h, user, b, q, uid):
 
 # ================================================================ Einstellungen, Not-Aus, Protokoll
 EDITABLE = ("company", "test_mode", "test_address", "internal_domains", "global_daily_limit", "font", "font_size", "salutation_style",
-            "closing", "signature", "digest_to", "digest_time", "digest_mailbox", "backup_keep", "min_interval_seconds")
+            "closing", "signature", "digest_to", "digest_time", "digest_mailbox", "backup_keep", "min_interval_seconds",
+            "sort_enabled", "sort_ai", "sort_every_minutes")
 
 
 @route("GET", "/api/settings", "viewer")
@@ -1010,8 +1045,8 @@ def settings_put(h, user, b, q):
     for k in EDITABLE:
         if k in b:
             v = b[k]
-            v = ("1" if v else "0") if k == "test_mode" else str(v)[:4000]
-            if k in ("global_daily_limit", "backup_keep", "min_interval_seconds") and not v.isdigit():
+            v = ("1" if v else "0") if k in ("test_mode", "sort_enabled", "sort_ai") else str(v)[:4000]
+            if k in ("global_daily_limit", "backup_keep", "min_interval_seconds", "sort_every_minutes") and not v.isdigit():
                 raise ApiError("Tageslimit und Anzahl Backups müssen Zahlen sein.")
             if k == "digest_time" and not re.match(r"^([01]?\d|2[0-3]):[0-5]\d$", v):
                 raise ApiError("Uhrzeit der Zusammenfassung bitte als HH:MM.")

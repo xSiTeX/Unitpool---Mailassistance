@@ -28,6 +28,41 @@ def is_auto(subject):
     return bool(AUTO_SUBJECT.match((subject or "").strip()))
 
 
+# Massenmails: Absender ohne Menschen dahinter und Abmelde-Hinweise im Text (an echten Postfächern geprüft)
+NOREPLY_SENDER = re.compile(r"(^|[._+-])(no-?reply|do-?not-?reply|donotreply|mailer-daemon|postmaster|notifications?|notify|alerts?|"
+                            r"news(letter)?|marketing|mailer|bounces?|benachrichtigung(en)?|automail|system|promo(tions?)?\d*|"
+                            r"recommendations?|updates?|reminders?|order-update|account-update|shipment-tracking|"
+                            r"versandbestaetigung|bestellbestaetigung|friendsuggestion|[a-z_]*_updates)([._+-]|@)", re.I)
+# Versand-Subdomains von Newsletter-Diensten (mail.firma.de, e.firma.com, n.firma.com …)
+BULK_DOMAIN = re.compile(r"^(mail|email|e|em|m|n|news|newsletter|info|updates?|explore|ideas|discover|trx|communication|send\d*|"
+                         r"mailing|campaign|crm|promo)\.", re.I)
+UNSUBSCRIBE = re.compile(r"unsubscribe|abbestellen|newsletter[^\n]{0,40}abmelden|abmelden[^\n]{0,15}(<https?:|newsletter)|"
+                         r"hier abmelden|vom newsletter|e-mail-einstellungen|benachrichtigungseinstellungen|manage (your )?(e-?mail )?preferences|"
+                         r"email preferences|keine e-mails mehr", re.I)
+
+
+PROMO_SENDER = re.compile(r"(^|[._+-])(news(letter)?|marketing|promo(tions?)?\d*|recommendations?|deals?|angebote?|offers?|"
+                          r"werbung|aktion(en)?)([._+-]|@)", re.I)
+PROMO_DOMAIN = re.compile(r"^(mail|email|e|em|n|news|newsletter|explore|ideas|discover|mailing|campaign|crm|promo)\.", re.I)
+
+
+def bulk_kind(sender, text=""):
+    """None (Mensch), "newsletter" (Werbung, Newsletter) oder "benachrichtigung" (Konto, Bestellung, Versand …)."""
+    local, _, dom = (sender or "").lower().partition("@")
+    unsub = bool(UNSUBSCRIBE.search((text or "")[-6000:]))
+    sub = dom.count(".") >= 2
+    if PROMO_SENDER.search(local + "@") or (sub and PROMO_DOMAIN.match(dom)) or unsub:
+        return "newsletter"
+    if NOREPLY_SENDER.search(local + "@") or (sub and BULK_DOMAIN.match(dom)):
+        return "benachrichtigung"
+    return None
+
+
+def is_bulk(sender, text=""):
+    """Newsletter, Werbung und Benachrichtigungen: keine Antwort eines Menschen."""
+    return bulk_kind(sender, text) is not None
+
+
 class ProviderError(Exception):
     pass
 
@@ -63,10 +98,16 @@ class DemoProvider:
         return [self._msg(r) for r in db.q(sql + " ORDER BY at", args)]
 
     def _msg(self, r):
+        kind = bulk_kind(r["from_email"], r.get("body") or "") if r["direction"] == "in" else None
         return {"id": r["id"], "conversation_id": r["conversation_id"], "direction": r["direction"],
                 "from_email": r["from_email"], "from_name": r["from_name"],
                 "to": [tuple(t) for t in json.loads(r["to_json"] or "[]")], "subject": r["subject"],
-                "at": r["at"], "auto": bool(r["auto"]), "text": r.get("body") or ""}
+                "at": r["at"], "auto": bool(r["auto"]) or bool(kind), "bulk": kind, "text": r.get("body") or ""}
+
+    def inbox(self, mailbox, since, limit=200):
+        """Eingegangene Mails ab einem Zeitpunkt, neueste zuerst."""
+        rows = db.q("SELECT * FROM demo_messages WHERE mailbox=? AND direction='in' AND at>? ORDER BY at DESC LIMIT ?", (mailbox, since, limit))
+        return [self._msg(r) for r in rows]
 
     def _store(self, mailbox, conv, mail, sender_name, direction="out"):
         return demo_add(mailbox, conv, direction, mailbox, sender_name, mail["to"], mail["subject"], db.now(), mail.get("plain") or "")
@@ -221,13 +262,23 @@ class GraphProvider:
         frm = (m.get("from") or {}).get("emailAddress") or {}
         addr = (frm.get("address") or "").lower()
         when = m.get("sentDateTime") or m.get("receivedDateTime")
+        text = (m.get("body") or {}).get("content") or ""
+        incoming = addr != mailbox.lower()
+        bulk = bulk_kind(addr, text) if incoming else None
         return {"id": m["id"], "conversation_id": m.get("conversationId"),
-                "direction": "out" if addr == mailbox.lower() else "in",
+                "direction": "in" if incoming else "out",
                 "from_email": addr, "from_name": frm.get("name") or "",
                 "to": [((r["emailAddress"].get("name") or ""), (r["emailAddress"].get("address") or "").lower())
                        for r in m.get("toRecipients") or []],
                 "subject": m.get("subject") or "", "at": from_iso(when) if when else 0,
-                "auto": is_auto(m.get("subject")), "text": ((m.get("body") or {}).get("content") or "")[:8000]}
+                "auto": is_auto(m.get("subject")) or bool(bulk), "bulk": bulk, "text": text[:8000]}
+
+    def inbox(self, mailbox, since, limit=200):
+        """Eingegangene Mails ab einem Zeitpunkt (nur lesen), neueste zuerst."""
+        flt = urllib.parse.quote("receivedDateTime gt %s" % iso(since))
+        path = (self._base(mailbox) + "/mailFolders('inbox')/messages?$filter=%s&$top=50&$orderby=receivedDateTime%%20desc"
+                "&$select=id,conversationId,subject,from,toRecipients,receivedDateTime,body" % flt)
+        return [self._msg(m, mailbox) for m in self._pages(path, limit, text=True)]
 
     def _base(self, mailbox):
         """Firmen-Zugang (App-Rechte) spricht jedes Postfach über /users/<adresse> an."""
