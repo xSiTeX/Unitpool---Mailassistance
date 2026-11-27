@@ -1,4 +1,4 @@
-/* Unitpool-Umgebung – Rahmen: Kopfleiste mit Tabs, Dialoge, Glocke, Datum, Abmelden, Not-Aus. Gemeinsame Bausteine stehen in core.js und rahmen.js. */
+/* Unitpool-Umgebung – Rahmen: Seitenleiste, Kopfleiste, Dialoge, Glocke, Datum, Abmelden, Not-Aus. Gemeinsame Bausteine stehen in core.js und rahmen.js. */
 "use strict";
 
 // ------------------------------------------------------------ Rahmen: Umgebung mit Tabs
@@ -51,29 +51,81 @@ function confirmDanger(title, body, verb, safe) {
   });
 }
 
+// Seitenleiste links (aufklappbare Bereiche, einklappbar zur Symbolleiste), Kopfzeile mit Pfad und Knöpfen rechts.
+// Handy (≤ 760px): Seitenleiste aus, Bereiche als Leiste unten wie bisher.
+const NAV_KEY = "unitpool-nav";
+function navState() { try { return JSON.parse(localStorage.getItem(NAV_KEY) || "{}") || {}; } catch (e) { return {}; } }
+function saveNav(s) { try { localStorage.setItem(NAV_KEY, JSON.stringify(s)); } catch (e) { /* ohne Speicher gilt es bis zum Neuladen */ } }
+const NARROW = window.matchMedia("(max-width: 1100px)");
+NARROW.addEventListener("change", () => { if (ME && ME.user) render(true); });
+
+function sidebar(active, app) {
+  const st = navState();
+  const mini = !!st.collapsed || NARROW.matches;
+  const groups = APPS.filter((a) => !a.perm || perm(a.perm)).map((a) => {
+    const subs = (SUBNAV[a.id] || []).filter((n) => n[2] === "viewer" || perm(n[2]));
+    const open = subs.length > 0 && (st.open && a.id in st.open ? !!st.open[a.id] : a.id === app);
+    const list = subs.length ? h("ul", { class: "nav-sub", hidden: !open || mini }, subs.map(([href, label]) => h("li", {},
+      h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, h("span", { class: "grow clip" }, label),
+        href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : href === "#/mail/posteingang" ? countBadge(ME.inbox_new, "neu") : null)))) : null;
+    const tog = subs.length && !mini ? h("button", { type: "button", class: "nav-tog", "aria-expanded": open ? "true" : "false", "aria-label": a.label + (open ? " zuklappen" : " aufklappen"),
+      onclick: () => {
+        const s = navState(); s.open = s.open || {};
+        const now = list.hidden; s.open[a.id] = now; saveNav(s);
+        list.hidden = !now; tog.setAttribute("aria-expanded", now ? "true" : "false"); tog.setAttribute("aria-label", a.label + (now ? " zuklappen" : " aufklappen"));
+      } }, icon("chevd")) : null;
+    return h("div", { class: "nav-group" + (a.id === app ? " on" : "") },
+      h("div", { class: "nav-row" },
+        h("a", { href: a.href, class: "nav-link", "data-tip": mini ? a.label : null, "aria-label": mini ? a.label : null, "aria-current": a.id === app && !subs.length ? "page" : null },
+          icon(a.icon), h("span", { class: "nav-lbl" }, a.label), appCount(a.id)), tog), list);
+  });
+  const toggle = NARROW.matches ? null : iconBtn("panel", mini ? "Seitenleiste ausklappen" : "Seitenleiste einklappen",
+    () => { const s = navState(); s.collapsed = !mini; saveNav(s); render(true); }, "sm side-toggle" + (mini ? "" : " tip-left"));
+  const initials = (ME.user.name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  return h("aside", { class: "side" + (mini ? " mini" : "") },
+    h("div", { class: "side-h" },
+      h("a", { href: "#/", class: "brand", "aria-label": "Zur Startseite" }, mini ? h("img", { src: "/static/icon.svg", alt: "Unitpool", class: "logo-mark", width: 22, height: 22 })
+        : h("img", { src: "/static/logo.png", alt: "Unitpool", class: "logo", width: 110, height: 23 })), toggle),
+    h("nav", { class: "side-nav", "aria-label": "Bereiche" }, groups),
+    h("div", { class: "side-f" },
+      h("span", { class: "avatar", "aria-hidden": "true" }, initials),
+      mini ? null : h("div", { class: "grow side-me" }, h("div", { class: "clip" }, ME.user.name), h("div", { class: "small muted clip" }, ROLE[ME.user.role] || "")),
+      iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "sm" + (mini ? "" : " tip-left"))));
+}
+
+function crumbs(active, app) {
+  const a = APPS.find((x) => x.id === app) || APPS[0];
+  const sub = (SUBNAV[app] || []).find(([href]) => href === active);
+  return h("nav", { class: "crumbs", "aria-label": "Pfad" },
+    h("a", { href: a.href }, a.label), sub && sub[0] !== a.href ? [h("span", { class: "sep", "aria-hidden": "true" }, "/"), h("span", { "aria-current": "page" }, sub[1])] : null);
+}
+
 function shell(content, active, app) {
   const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => !a.perm || perm(a.perm)).map((a) =>
     h("a", { href: a.href, class: "tab" + (a.id === app ? " on" : ""), "data-app": a.id, "aria-current": a.id === app ? "page" : null },
-      icon(a.icon), h("span", { class: "lbl" }, a.label), h("span", { class: "lbl-s", "aria-hidden": "true" }, a.short), appCount(a.id))));
+      icon(a.icon), h("span", { class: "lbl-s" }, a.short), appCount(a.id))));
   const notices = app === "mail" ? [
-    ME.test_mode ? h("span", { class: "notice", "data-tip": "Alle Mails gehen an die Testadresse, nicht an Kunden", tabindex: "0" }, h("span", { class: "dot" }), "Testmodus") : null,
-    ME.provider === "demo" ? h("span", { class: "notice tip-left", "data-tip": "Postfach und Versand sind simuliert", tabindex: "0" }, "Demo-Daten") : null] : [];
+    ME.test_mode ? h("span", { class: "notice tip-down", "data-tip": "Alle Mails gehen an die Testadresse, nicht an Kunden", tabindex: "0" }, h("span", { class: "dot" }), "Testmodus") : null,
+    ME.provider === "demo" ? h("span", { class: "notice tip-left tip-down", "data-tip": "Postfach und Versand sind simuliert", tabindex: "0" }, "Demo-Daten") : null].filter(Boolean) : [];
   const sub = SUBNAV[app] ? h("nav", { class: "subbar", "aria-label": "Unterbereiche" }, SUBNAV[app].filter((n) => n[2] === "viewer" || perm(n[2])).map(([href, label]) =>
     h("a", { href, class: active === href ? "on" : null, "aria-current": active === href ? "page" : null }, label,
-      href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null)), notices.filter(Boolean).length ? h("div", { class: "notices" }, notices) : null) : null;
+      href === "#/mail/freigaben" ? countBadge(ME.pending, "offen") : null))) : null;
   const kill = ME.kill_switch
     ? (perm("notaus") ? h("button", { class: "btn sm", onclick: () => toggleKill(false) }, "Not-Aus lösen") : null)
     : (perm("notaus") ? h("button", { class: "btn sm danger tip-down tip-left", onclick: () => toggleKill(true), "aria-label": "Not-Aus: alle Routinen und jeden Mail-Versand anhalten", "data-tip": "Alle Routinen und Mails sofort anhalten" }, icon("stop"), h("span", { class: "lbl" }, "Not-Aus")) : null);
+  const inboxBtn = perm("mail") ? h("a", { href: "#/mail/posteingang", class: "btn sm inbox-btn" + (active === "#/mail/posteingang" ? " on" : ""),
+    "aria-label": "Posteingang" + (ME.inbox_new ? ", " + ME.inbox_new + " neue wichtige Mails" : "") },
+    icon("inbox"), h("span", { class: "lbl" }, "Posteingang"), ME.inbox_new ? h("span", { class: "count" }, ME.inbox_new > 99 ? "99+" : ME.inbox_new) : null) : null;
   const top = h("header", { class: "topbar" },
-    h("a", { href: "#/", class: "brand", "aria-label": "Zur Startseite" }, h("img", { src: "/static/logo.png", alt: "Unitpool", class: "logo", width: 124, height: 26 }), h("span", { class: "brand-env" }, "Umgebung")),
-    tabs,
-    h("div", { class: "top-r" }, bellButton(), themeButton(), kill,
-      h("div", { class: "me" }, h("b", { title: ROLE[ME.user.role] }, ME.user.name),
-        h("a", { href: "#", onclick: (e) => { e.preventDefault(); logout(); } }, "Abmelden")),
-      iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "only-narrow tip-left tip-down")));
+    h("a", { href: "#/", class: "brand only-phone", "aria-label": "Zur Startseite" }, h("img", { src: "/static/icon.svg", alt: "Unitpool", class: "logo-mark", width: 24, height: 24 })),
+    crumbs(active, app),
+    h("div", { class: "top-r" }, notices.length ? h("div", { class: "notices" }, notices) : null, inboxBtn, bellButton(), themeButton(), kill,
+      iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "only-phone tip-left tip-down")));
   const banners = [];
   if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, keine Mail wird verschickt."));
-  return h("div", { class: "env" + (app === "chat" ? " is-chat" : "") }, top, sub, banners, h("main", { class: "main" }, h("div", { class: "page" + (app === "cal" || app === "db" ? " wide" : "") }, content)));
+  return h("div", { class: "env layout" + (app === "chat" ? " is-chat" : "") }, sidebar(active, app),
+    h("div", { class: "content" }, top, sub, banners,
+      h("main", { class: "main" }, h("div", { class: "page" + (app === "cal" || app === "db" || active === "#/mail/posteingang" ? " wide" : "") }, content))), tabs);
 }
 
 // ------------------------------------------------------------ Benachrichtigungen (Glocke)

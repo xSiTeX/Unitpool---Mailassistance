@@ -170,6 +170,17 @@ def preview(text):
     return re.sub(r"\s+", " ", t).strip()[:160]
 
 
+def readable(text):
+    """Volltext zum Lesen: ohne lange Link-Adressen, Bild-Platzhalter und Füllzeichen, Absätze bleiben."""
+    t = INVISIBLE.sub("", text or "").replace("\r\n", "\n")
+    t = re.sub(r"<https?://[^>\s]+>", "", t)
+    t = re.sub(r"\[https?://[^\]\s]+\]", "", t)
+    t = re.sub(r"https?://\S{60,}", "[Link]", t)
+    t = re.sub(r"(?m)^[ \t ]*\[[^\]\n]{1,80}\][ \t ]*$", "", t)     # Zeilen nur mit Bild-Alternativtext
+    t = re.sub(r"[ \t ]+\n", "\n", t)
+    return re.sub(r"\n{3,}", "\n\n", t).strip()
+
+
 def mailboxes(p):
     if hasattr(p, "account"):               # persönliches Outlook: es gibt nur das angemeldete Konto
         acc = p.account()
@@ -257,6 +268,39 @@ def listing(user, category=None, mailbox=None, limit=300):
     return {"mailbox": mb, "items": items, "counts": counts, "categories": [{"key": k, "label": l, "hint": d} for k, l, d in CATEGORIES],
             "ai": {"on": db.setting("sort_ai") == "1", "available": assistant.available()[0], "model": SORT_MODEL},
             "enabled": db.setting("sort_enabled") == "1", "last": int(db.setting("sort_last:" + mb) or 0)}
+
+
+QUIET = ("newsletter", "benachrichtigung", "automatisch")
+
+
+def new_count(user, hours=24):
+    """Neue wichtige Mails (ohne Newsletter, Benachrichtigungen, Abwesend) für den Knopf oben rechts."""
+    from . import auth
+    mb = (user.get("mailbox") or "").lower()
+    boxes = [mb]
+    if auth.is_admin(user) or user["role"] == "dev":
+        boxes += mailboxes(providers.get()) if not db.one("SELECT 1 FROM mail_sort WHERE mailbox=? LIMIT 1", (mb,)) else []
+    since = db.now() - hours * 3600
+    return db.one("SELECT COUNT(*) AS n FROM mail_sort WHERE mailbox IN (%s) AND at>=? AND category NOT IN (?,?,?)"
+                  % ",".join("?" * len(boxes)), tuple(boxes) + (since,) + QUIET)["n"]
+
+
+def detail(user, sid):
+    """Eine sortierte Mail mit vollem Text, beim Öffnen aus dem Postfach gelesen (nichts wird gespeichert)."""
+    row = db.one("SELECT * FROM mail_sort WHERE id=?", (sid,))
+    if not row:
+        raise LookupError("Mail nicht gefunden.")
+    own_mailbox(user, row["mailbox"])
+    row["label"] = LABEL.get(row["category"], row["category"])
+    row["text"], row["to"], row["error"] = row["preview"] or "", [], None
+    p = providers.get()
+    try:
+        m = p.message(row["mailbox"], row["message_id"]) if hasattr(p, "message") else None
+        if m:
+            row["text"], row["to"] = readable(m.get("text") or "") or row["text"], m.get("to") or []
+    except providers.ProviderError as e:
+        row["error"] = "Volltext gerade nicht lesbar: %s" % e
+    return row
 
 
 def recategorize(user, sid, category, remember=True):

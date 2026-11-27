@@ -104,6 +104,10 @@ class DemoProvider:
                 "to": [tuple(t) for t in json.loads(r["to_json"] or "[]")], "subject": r["subject"],
                 "at": r["at"], "auto": bool(r["auto"]) or bool(kind), "bulk": kind, "text": r.get("body") or ""}
 
+    def message(self, mailbox, message_id):
+        r = db.one("SELECT * FROM demo_messages WHERE mailbox=? AND id=?", (mailbox, message_id))
+        return self._msg(r) if r else None
+
     def inbox(self, mailbox, since, limit=200):
         """Eingegangene Mails ab einem Zeitpunkt, neueste zuerst."""
         rows = db.q("SELECT * FROM demo_messages WHERE mailbox=? AND direction='in' AND at>? ORDER BY at DESC LIMIT ?", (mailbox, since, limit))
@@ -272,6 +276,14 @@ class GraphProvider:
                        for r in m.get("toRecipients") or []],
                 "subject": m.get("subject") or "", "at": from_iso(when) if when else 0,
                 "auto": is_auto(m.get("subject")) or bool(bulk), "bulk": bulk, "text": text[:8000]}
+
+    def message(self, mailbox, message_id):
+        """Eine Mail vollständig als Text (nur lesen)."""
+        m = self._call("GET", self._base(mailbox) + "/messages/%s?$select=id,conversationId,subject,from,toRecipients,receivedDateTime,body"
+                       % urllib.parse.quote(message_id), extra_headers={"Prefer": 'outlook.body-content-type="text"'})
+        x = self._msg(m, mailbox)
+        x["text"] = ((m.get("body") or {}).get("content") or "")[:30000]
+        return x
 
     def inbox(self, mailbox, since, limit=200):
         """Eingegangene Mails ab einem Zeitpunkt (nur lesen), neueste zuerst."""

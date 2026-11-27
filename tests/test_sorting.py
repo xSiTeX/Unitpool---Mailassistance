@@ -92,6 +92,18 @@ class SortingTests(Base):
             sorting.sort_mailbox(MB, providers.get(), NOW + 5, use_ai=True)
         self.assertEqual(self.cats()["Hallo 2"], "sonstiges")         # Fehler: Regel bleibt
 
+    def test_detail_and_new_count(self):
+        inc("p.lang@becker-bau.de", "Profil passt", "Guten Tag,\n \n\n\n[Logo]\npasst gut. <https://x.de/track>\n", at=db.now() - 60)
+        inc("deals@shop.de", "Rabatt", "Angebot" + UNSUB, at=db.now() - 60)
+        sorting.sort_mailbox(MB, providers.get(), db.now())
+        self.assertEqual(sorting.new_count(self.user), 1)                   # Newsletter zählt nicht
+        row = db.one("SELECT id FROM mail_sort WHERE subject='Profil passt'")
+        d = sorting.detail(self.user, row["id"])
+        self.assertEqual(d["text"], "Guten Tag,\n\npasst gut.")
+        other, _ = auth.create_member("Andere", "andere@unitpool.de", "staff", self.admin, mailbox="andere@unitpool.de")
+        with self.assertRaises(PermissionError):
+            sorting.detail(other, row["id"])
+
     def test_haiku_off_without_switch(self):
         db.set_setting("sort_ai", "0")
         self.assertFalse(sorting.ai_ready())

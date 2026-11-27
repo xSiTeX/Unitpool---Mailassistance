@@ -508,7 +508,8 @@ def me(h, user, b, q):
             "pending": db.one("SELECT COUNT(*) AS n FROM outbox WHERE status='pending'")["n"] if user else 0,
             "unread": chat.unread_total(user) if user and auth.has(user, "chat") else 0,
             "perms": auth.perms_of(user), "roles": auth.ROLE_LABEL,
-            "notifications": calendar_.notifications(user, limit=1)["unread"] if user else 0}
+            "notifications": calendar_.notifications(user, limit=1)["unread"] if user else 0,
+            "inbox_new": sorting.new_count(user) if user and auth.has(user, "mail") else 0}
 
 
 @route("GET", "/api/health")
@@ -557,6 +558,16 @@ def inbox_get(h, user, b, q):
         return sorting.listing(user, (q.get("cat") or [None])[0] or None, (q.get("mailbox") or [None])[0] or None)
     except PermissionError as e:
         raise ApiError(str(e), 403)
+
+
+@route("GET", r"/api/inbox/(\d+)", "viewer")
+def inbox_detail(h, user, b, q, sid):
+    try:
+        return sorting.detail(user, int(sid))
+    except PermissionError as e:
+        raise ApiError(str(e), 403)
+    except LookupError as e:
+        raise ApiError(str(e), 404)
 
 
 @route("PUT", r"/api/inbox/(\d+)", "viewer")
