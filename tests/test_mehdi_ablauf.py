@@ -185,6 +185,17 @@ class MehdiTests(Base):
         agent.run(self.admin, "claude_entwurf", {"aufgabe_id": out[0]["id"], "text": "ich wollte kurz an die Unterlagen erinnern."})
         self.assertEqual(db.one("SELECT status FROM outbox WHERE id=?", (out[0]["id"],))["status"], "pending")
 
+    def test_reply_by_subject_only_counts_same_subject(self):
+        to = [("Petra Lang", "p.lang@becker-bau.de")]
+        add("c-s1", "out", to, "Projekt Bitte antworten", NOW - 8 * DAY, "Guten Tag Frau Lang.")
+        add("c-s2", "out", to, "Andere Sache", NOW - 7 * DAY, "Projekt: bitte nicht antworten, nur ein Hinweis.")
+        add("c-s3", "out", to, "Profil Weber", NOW - 8 * DAY, "Guten Tag Frau Lang.")
+        add("c-s4", "in", [("", MB)], "Profil Weber", NOW - 6 * DAY, "Passt, danke.", sender="p.lang@becker-bau.de")
+        rid = self.routine("Betreff", {"antwort_betreff": True}, [{"nach_tagen": 7, "vorlage_id": self.t_b2}])
+        tgts, skipped = plans.targets(engine.get_routine(rid), self.p, NOW)
+        self.assertIn("Projekt Bitte antworten", [t["subject"] for t in tgts])     # Treffer nur im Text der anderen Mail zählt nicht
+        self.assertIn("Antwort zum selben Betreff", next(s["reason"] for s in skipped if s["subject"] == "Profil Weber"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -474,6 +474,9 @@ def _wider_checks(p, mailbox, v, m, ext, internal):
         for x in p.search(mailbox, m["at"] + 1, query=subj):
             if x["conversation_id"] == m["conversation_id"] or x["auto"] or x["id"] == m["id"]:
                 continue
+            # Die Suche trifft auch Wörter im Text: zählen soll nur derselbe Betreff
+            if subj.lower() not in compose.clean_subject(x["subject"] or "").lower():
+                continue
             if x["direction"] == "in":
                 return ("Antwort zum selben Betreff von %s" % x["from_email"], False)
             return ("zum selben Betreff schon wieder geschrieben", False)
