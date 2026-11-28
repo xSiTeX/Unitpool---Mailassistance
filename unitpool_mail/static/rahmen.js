@@ -11,7 +11,7 @@ const APPS = [
   { id: "admin", short: "Mehr", label: "Verwaltung", icon: "gear", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen", hidden: true },   // nur über das Konto-Menü
 ];
 const SUBNAV = {
-  mail: [["#/mail", "Übersicht", "viewer"], ["#/mail/posteingang", "Posteingang", "viewer"], ["#/mail/routinen", "Routinen", "viewer"], ["#/mail/freigaben", "Freigaben", "viewer"],
+  mail: [["#/mail", "Übersicht", "viewer"], ["#/mail/routinen", "Routinen", "viewer"], ["#/mail/freigaben", "Freigaben", "viewer"],
     ["#/mail/laeufe", "Läufe", "viewer"], ["#/mail/vorlagen", "Vorlagen", "viewer"], ["#/mail/kontakte", "Kontakte", "viewer"]],
   db: [["#/datenbank", "Übersicht", "viewer"], ["#/datenbank/kandidaten", "Kandidaten", "viewer"], ["#/datenbank/auftraege", "Aufträge", "viewer"],
     ["#/datenbank/kunden", "Kunden", "viewer"]],
@@ -156,7 +156,7 @@ function openAccountMenu(anchor, kind) {
 
 function crumbs(active, app) {
   const a = APPS.find((x) => x.id === app) || APPS[0];
-  const sub = (SUBNAV[app] || []).find(([href]) => href === active);
+  const sub = (SUBNAV[app] || []).find(([href]) => href === active) || (active === "#/mail/posteingang" ? [active, "Posteingang"] : null);
   return h("nav", { class: "crumbs", "aria-label": "Pfad" },
     h("a", { href: a.href }, a.label), sub && sub[0] !== a.href ? [h("span", { class: "sep", "aria-hidden": "true" }, "/"), h("span", { "aria-current": "page" }, sub[1])] : null);
 }

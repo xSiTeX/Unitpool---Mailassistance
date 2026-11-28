@@ -34,6 +34,11 @@ class SortingTests(Base):
     def cats(self):
         return {r["subject"]: r["category"] for r in db.q("SELECT subject, category FROM mail_sort WHERE mailbox=?", (MB,))}
 
+    def test_readable_collapses_filler(self):
+        # Newsletter-Vorspann aus geschützten Leerzeichen und Füllzeichen darf keine leeren Bildschirmseiten erzeugen
+        t = "Hallo  ‌   　Welt\n   \n\n\n\nZeile   zwei  \n" + " ‌" * 300 + "\nEnde"
+        self.assertEqual(sorting.readable(t), "Hallo Welt\n\nZeile zwei\n\nEnde")
+
     def test_bulk_detection(self):
         self.assertTrue(providers.is_bulk("noreply@shop.de"))
         self.assertTrue(providers.is_bulk("info@mail.my.saturn.de"))

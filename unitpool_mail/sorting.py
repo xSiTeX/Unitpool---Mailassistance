@@ -173,11 +173,13 @@ def preview(text):
 def readable(text):
     """Volltext zum Lesen: ohne lange Link-Adressen, Bild-Platzhalter und Füllzeichen, Absätze bleiben."""
     t = INVISIBLE.sub("", text or "").replace("\r\n", "\n")
-    t = re.sub(r"<https?://[^>\s]+>", "", t)
+    t = re.sub(r"<(?:https?|mailto|tel):[^>\s]+>", "", t)
     t = re.sub(r"\[https?://[^\]\s]+\]", "", t)
     t = re.sub(r"https?://\S{60,}", "[Link]", t)
     t = re.sub(r"(?m)^[ \t ]*\[[^\]\n]{1,80}\][ \t ]*$", "", t)     # Zeilen nur mit Bild-Alternativtext
     t = re.sub(r"[ \t ]+\n", "\n", t)
+    t = re.sub(r"[^\S\n]+", " ", t)          # Ketten aus Leer- und Füllzeichen (auch geschützte) zu einem Leerzeichen
+    t = re.sub(r"(?m)^ | $", "", t)
     return re.sub(r"\n{3,}", "\n\n", t).strip()
 
 

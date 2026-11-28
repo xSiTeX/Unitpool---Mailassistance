@@ -340,13 +340,15 @@ async function pageRoutineDetail(id) {
     h("div", { style: { marginTop: "16px" } }, previewBox));
 }
 
-// ------------------------------------------------------------ Posteingang (sortiert): Split-Ansicht
-// Muster „Split Pane“: links kompakte Liste, rechts die gewählte Mail, ohne Seitenwechsel. Pfeiltasten wechseln,
-// Enter springt in die Mail. Der Lesebereich lässt sich zuklappen. Handy: Tippen öffnet die Mail als eigene Seite.
-// Mailtexte sind fremder Inhalt: nur als Text einsetzen.
+// ------------------------------------------------------------ Posteingang (sortiert)
+// Muster „Split Pane“: Ohne gewählte Mail füllt die Liste die ganze Breite (eine Zeile je Mail). Klick öffnet die Mail
+// rechts, die Liste wird schmal; Schließen (X oder Esc) geht zurück zur ganzen Liste. Pfeiltasten wechseln.
+// Handy: Tippen öffnet die Mail als eigene Seite. Mailtexte sind fremder Inhalt: nur als Text einsetzen (dir=auto für
+// gemischte Schriften wie Arabisch und Deutsch).
 const SORT_SOURCE = { regel: "Regel", haiku: "Haiku", hand: "von Hand" };
 const PHONE = window.matchMedia("(max-width: 760px)");
 let INBOX_SEL = null;
+window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#/mail/posteingang")) INBOX_SEL = null; });
 
 function shortTime(ts) {
   const d = new Date(ts * 1000), now = new Date();
@@ -367,19 +369,31 @@ function categorySelect(m, cats, after) {
   return sel;
 }
 
+function senderInitial(m) { return ((m.from_name || m.from_email || "?").replace(/[^\p{L}\p{N}]/gu, "")[0] || "?").toUpperCase(); }
+
+// Mailtext in Absätze teilen; jeder Absatz bekommt seine eigene Schreibrichtung
+function mailParagraphs(text) {
+  const parts = String(text || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  return parts.length ? parts.map((p) => h("p", { dir: "auto" }, p)) : [h("p", { class: "muted" }, "(kein Text)")];
+}
+
 function readerView(m, cats, opts) {
   opts = opts || {};
   return [
     h("div", { class: "reader-h" },
-      h("div", { class: "grow" }, h("h2", {}, m.subject || "(ohne Betreff)"),
-        h("div", { class: "small muted" }, h("b", { style: { color: "var(--text)", fontWeight: 500 } }, m.from_name || m.from_email || "(ohne Absender)"),
-          m.from_name ? " <" + m.from_email + ">" : "")),
-      opts.close ? iconBtn("x", "Lesebereich schließen", opts.close, "sm tip-left") : null),
-    h("div", { class: "reader-meta" },
-      h("span", {}, fmtDT(m.at)),
-      h("span", { class: "row", style: { gap: "8px" } }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), categorySelect(m, cats, opts.after)),
-      h("span", { title: m.reason || "" }, "Sortiert: ", SORT_SOURCE[m.source] || m.source, m.reason ? " · " + m.reason : "")),
-    h("div", { class: "reader-b" }, m.error ? h("p", { class: "small err" }, m.error) : null, h("div", {}, m.text || m.preview || "(kein Text)")),
+      h("div", { class: "reader-top" },
+        h("h2", { dir: "auto" }, m.subject || "(ohne Betreff)"),
+        opts.close ? iconBtn("x", "Mail schließen (Esc)", opts.close, "sm tip-left") : null),
+      h("div", { class: "reader-from" },
+        h("span", { class: "avatar", "aria-hidden": "true" }, senderInitial(m)),
+        h("div", { class: "grow" },
+          h("div", { class: "clip" }, h("b", { dir: "auto" }, m.from_name || m.from_email || "(ohne Absender)"),
+            m.from_name ? h("span", { class: "muted" }, " <" + m.from_email + ">") : null),
+          h("div", { class: "small muted" }, fmtDT(m.at))),
+        h("div", { class: "reader-cat" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), categorySelect(m, cats, opts.after),
+          tip("Sortiert: " + (SORT_SOURCE[m.source] || m.source) + (m.reason ? " · " + m.reason : "") + ". Änderst du die Kategorie, merkt sich die Software den Absender.")))),
+    h("div", { class: "reader-b" }, m.error ? h("p", { class: "small err" }, m.error) : null,
+      h("div", { class: "reader-text" }, mailParagraphs(m.text || m.preview))),
   ];
 }
 
@@ -389,35 +403,34 @@ async function pageInbox() {
   scheduleRefresh(60000);
   const total = Object.values(d.counts).reduce((a, b) => a + b, 0);
   const canEdit = perm("mail.bearbeiten");
-  let readerOpen = navState().reader !== false;
   const run = async () => { const r = await act(() => api("POST", "/api/inbox/run")); toast(r.new ? r.new + " neue Mails sortiert" : "Keine neuen Mails"); boot(); };
 
   const reader = h("section", { class: "reader", "aria-label": "Gewählte Mail", tabindex: "-1" });
-  const emptyReader = () => reader.replaceChildren(h("div", { class: "reader-empty" }, icon("mail"), h("b", {}, "Wähle eine Mail"), h("div", { class: "small" }, "Mit ↑ und ↓ wechselst du, Enter öffnet sie.")));
-  const box = h("div", { class: "inbox" + (readerOpen ? "" : " no-reader") });
-  const setReader = (open) => {
-    readerOpen = open; box.classList.toggle("no-reader", !open);
-    const s = navState(); s.reader = open; saveNav(s);
-    readerBtn.replaceWith(readerBtn = readerToggle());
-  };
-  const readerToggle = () => iconBtn("panel", readerOpen ? "Lesebereich ausblenden" : "Lesebereich einblenden", () => setReader(!readerOpen), "tip-left");
-  let readerBtn = readerToggle();
-
+  const box = h("div", { class: "inbox" });
   let seq = 0;
+  const close = () => {
+    INBOX_SEL = null; seq++;
+    const was = rows.find((r) => r.getAttribute("aria-selected") === "true");
+    rows.forEach((r) => { r.setAttribute("aria-selected", "false"); r.tabIndex = -1; });
+    box.classList.remove("reading"); reader.replaceChildren();
+    const f = was || visible()[0]; if (f) { f.tabIndex = 0; f.focus(); }
+  };
   async function show(m) {
     const my = ++seq;
-    reader.replaceChildren(...readerView(m, d.categories, { close: () => setReader(false), after: () => render(true) }));
+    const opts = { close, after: () => render(true) };
+    reader.replaceChildren(...readerView(m, d.categories, opts));
     try {
       const full = await api("GET", "/api/inbox/" + m.id);
-      if (my === seq) reader.replaceChildren(...readerView(full, d.categories, { close: () => setReader(false), after: () => render(true) }));
+      if (my === seq) reader.replaceChildren(...readerView(full, d.categories, opts));
     } catch (e) { /* Vorschau bleibt stehen */ }
   }
   const rows = d.items.map((m) => {
     const li = h("li", { role: "option", tabindex: "-1", "aria-selected": "false" },
-      h("div", { class: "m-top" }, h("span", { class: "m-from" }, m.from_name || m.from_email || "(ohne Absender)"), h("span", { class: "m-time" }, shortTime(m.at))),
-      h("div", { class: "m-subj" }, m.subject || "(ohne Betreff)"),
-      m.preview ? h("div", { class: "m-prev" }, m.preview) : null,
-      cat ? null : h("div", { class: "m-cat" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), m.label));
+      h("span", { class: "m-from", dir: "auto" }, m.from_name || m.from_email || "(ohne Absender)"),
+      h("span", { class: "m-text" }, h("span", { class: "m-subj", dir: "auto" }, m.subject || "(ohne Betreff)"),
+        m.preview ? h("span", { class: "m-prev", dir: "auto" }, m.preview) : null),
+      cat ? null : h("span", { class: "m-cat" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), m.label),
+      h("span", { class: "m-time" }, shortTime(m.at)));
     li._m = m;
     li.onclick = () => select(li, true);
     return li;
@@ -426,9 +439,9 @@ async function pageInbox() {
     if (PHONE.matches) { location.hash = "#/mail/posteingang/" + li._m.id; return; }
     INBOX_SEL = li._m.id;
     rows.forEach((r) => { r.setAttribute("aria-selected", r === li ? "true" : "false"); r.tabIndex = r === li ? 0 : -1; });
+    box.classList.add("reading");
     if (focus) li.focus();
     li.scrollIntoView({ block: "nearest" });
-    if (!readerOpen) setReader(true);
     show(li._m);
   }
   const visible = () => rows.filter((r) => !r.hidden);
@@ -438,9 +451,14 @@ async function pageInbox() {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const n = vis[Math.max(0, Math.min(vis.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-      if (n) select(n, true);
-    } else if (e.key === "Enter" && i >= 0) { e.preventDefault(); reader.focus(); }
+      if (!n) return;
+      if (box.classList.contains("reading")) select(n, true);
+      else { vis.forEach((r) => (r.tabIndex = r === n ? 0 : -1)); n.focus(); }
+    } else if (e.key === "Enter" && i >= 0) { e.preventDefault(); select(vis[i], true); }
+    else if (e.key === "Escape" && box.classList.contains("reading")) { e.preventDefault(); close(); }
   });
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.classList.contains("reading") && !e.defaultPrevented && e.target.tagName !== "SELECT") { e.preventDefault(); close(); } });
+  if (rows.length) rows[0].tabIndex = 0;
   const search = h("input", { type: "search", placeholder: "Absender oder Betreff suchen", "aria-label": "Posteingang durchsuchen",
     oninput: () => { const q = search.value.trim().toLowerCase(); rows.forEach((r) => { const m = r._m; r.hidden = !!q && !((m.from_name || "") + " " + (m.from_email || "") + " " + (m.subject || "")).toLowerCase().includes(q); }); } });
   const chips = [["", "Alle", total], ...d.categories.filter((c) => d.counts[c.key]).map((c) => [c.key, c.label, d.counts[c.key]])];
@@ -456,14 +474,15 @@ async function pageInbox() {
         !total && canEdit ? h("div", { style: { marginTop: "12px" } }, h("button", { class: "btn", onclick: run }, "Jetzt sortieren")) : null)),
     reader);
 
-  const pre = rows.find((r) => r._m.id === INBOX_SEL) || (PHONE.matches ? null : rows[0]);
-  if (pre && !PHONE.matches) { setTimeout(() => select(pre, false), 0); } else emptyReader();
+  // Nach einer Aktualisierung (oder Kategorie ändern) bleibt die offene Mail offen; beim Öffnen des Posteingangs ist keine gewählt.
+  const keep = !PHONE.matches && rows.find((r) => r._m.id === INBOX_SEL);
+  if (keep) setTimeout(() => select(keep, false), 0); else INBOX_SEL = null;
 
   return h("div", {},
     pageHead("Posteingang", tip("Neue Mails bekommen im Hintergrund eine Kategorie. Nur in der Software: Outlook bleibt unverändert. ",
       "Falsch einsortiert? Kategorie ändern: Die Software merkt sich den Absender. ", aiNote),
-      PHONE.matches ? null : readerBtn, canEdit ? h("button", { class: "btn", onclick: run }, "Jetzt sortieren") : null),
-    !d.enabled ? h("p", { class: "small muted", style: { margin: "-12px 0 16px" } }, "Die automatische Sortierung ist aus (Einstellungen → Posteingang sortieren).") : null,
+      canEdit ? h("button", { class: "btn", onclick: run }, "Jetzt sortieren") : null),
+    !d.enabled ? h("p", { class: "small muted", style: { margin: "-12px 0 16px" } }, "Die automatische Sortierung ist aus (Einstellungen → Posteingang).") : null,
     box);
 }
 
