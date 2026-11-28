@@ -1,12 +1,13 @@
 /* Unitpool-Umgebung. Aufbau nach shadcn/ui und Linear, Farben nach GitHub (Primer).
    Neutral, wenig Farbe, Haarlinien statt Kästen, 14px Grundschrift, 32px Bedienelemente. Regeln: .ux-profile.md */
 :root {
-  --page: #f6f8fa; --bg: #ffffff; --subtle: #f6f8fa; --muted-bg: #eff2f5; --hover: #eff2f5;
-  --line: #d1d9e0; --line-strong: #afb8c1;
-  --text: #1f2328; --muted: #59636e; --faint: #656d76;
+  /* Hell gedämpft: kein reines Weiß, weniger Blendung bei langer Arbeit */
+  --page: #e4e8ed; --bg: #f3f5f7; --subtle: #eceff2; --muted-bg: #e0e5ea; --hover: #e6eaee;
+  --line: #ccd3da; --line-strong: #a8b2bc;
+  --text: #2a3038; --muted: #545d68; --faint: #5c6570;
   --primary: #0969da; --primary-text: #ffffff;
-  --btn-bg: #f6f8fa; --btn-primary: #1f883d; --btn-primary-hover: #1c8139; --btn-primary-text: #ffffff;
-  --counter-bg: #e1e6eb; --counter-text: #1f2328; --tip-bg: #25292e; --tip-text: #ffffff;
+  --btn-bg: #eceff2; --btn-primary: #1f883d; --btn-primary-hover: #1c8139; --btn-primary-text: #ffffff;
+  --counter-bg: #d8dee4; --counter-text: #2a3038; --tip-bg: #25292e; --tip-text: #ffffff;
   --brand: #0969da; --ring: rgba(9, 105, 218, .3);
   --ok: #1a7f37; --warn: #9a6700; --bad: #d1242f; --info: #0969da;
   --dot-kunde: #1a7f37; --dot-termin: #0969da; --dot-intern: #8c959f; --dot-abwesend: #bf8700;
