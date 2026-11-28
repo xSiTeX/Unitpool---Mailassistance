@@ -163,8 +163,7 @@ def prefs_for_mailbox(mailbox, s=None):
     return user_prefs(u["id"] if u else None, s)
 
 
-def save_prefs(user_id, data):
-    import json
+def _clean_prefs(data):
     clean = {}
     for k in PREF_KEYS:
         if k not in data:
@@ -182,9 +181,88 @@ def save_prefs(user_id, data):
             clean[k] = din5008.clean_size(str(v or "11pt"))
         else:
             clean[k] = str(v or "")[:4000]
+    return clean
+
+
+FORMAT_MAX = 12
+
+
+def _load_raw(user_id):
+    import json
+    row = db.one("SELECT data FROM mail_prefs WHERE user_id=?", (user_id,))
+    raw = json.loads(row["data"] or "{}") if row else {}
+    raw.setdefault("presets", {})
+    return raw
+
+
+def _store_raw(user_id, raw):
+    import json
     db.x("INSERT INTO mail_prefs(user_id, data) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data",
-         (user_id, json.dumps(clean, ensure_ascii=False)))
+         (user_id, json.dumps(raw, ensure_ascii=False)))
+
+
+def save_prefs(user_id, data):
+    """Aktuelles Format ändern. Ist ein gespeichertes Format aktiv, wird es mit geändert."""
+    raw = _load_raw(user_id)
+    clean = _clean_prefs(data)
+    raw.update(clean)
+    if raw.get("active") in raw["presets"]:
+        raw["presets"][raw["active"]].update(clean)
+    _store_raw(user_id, raw)
     return user_prefs(user_id)
+
+
+def _format_name(name):
+    name = " ".join(str(name or "").split())[:40]
+    if not name:
+        raise TemplateError("Bitte dem Format einen Namen geben, z. B. „Calibri 11“.")
+    return name
+
+
+def formats(user_id):
+    """Gespeicherte Mail-Formate eines Mitarbeiters und welches gerade gilt."""
+    raw = _load_raw(user_id)
+    base = default_prefs()
+    items = [dict(base, **{k: v for k, v in p.items() if k in PREF_KEYS}, name=n) for n, p in sorted(raw["presets"].items(), key=lambda x: x[0].lower())]
+    active = raw.get("active") if raw.get("active") in raw["presets"] else None
+    return {"active": active, "items": items}
+
+
+def save_format(user_id, name, data):
+    """Format unter einem Namen speichern und gleich verwenden (gleicher Name = überschreiben)."""
+    name = _format_name(name)
+    raw = _load_raw(user_id)
+    if name not in raw["presets"] and len(raw["presets"]) >= FORMAT_MAX:
+        raise TemplateError("Höchstens %d Formate. Lösch zuerst eins, das du nicht mehr brauchst." % FORMAT_MAX)
+    clean = _clean_prefs(data)
+    raw["presets"][name] = clean
+    raw.update(clean)
+    raw["active"] = name
+    _store_raw(user_id, raw)
+    return formats(user_id)
+
+
+def use_format(user_id, name):
+    """Zu einem gespeicherten Format wechseln: gilt ab sofort für neue Mails aus Routinen und für Claude-Texte."""
+    raw = _load_raw(user_id)
+    if name not in raw["presets"]:
+        raise TemplateError("Das Format „%s“ gibt es nicht." % name)
+    raw.update(raw["presets"][name])
+    raw["active"] = name
+    _store_raw(user_id, raw)
+    return formats(user_id)
+
+
+def delete_format(user_id, name):
+    """Gespeichertes Format löschen. Das aktuelle Format bleibt, wie es ist."""
+    raw = _load_raw(user_id)
+    if name not in raw["presets"]:
+        raise TemplateError("Das Format „%s“ gibt es nicht." % name)
+    del raw["presets"][name]
+    if raw.get("active") == name:
+        raw["active"] = None
+    _store_raw(user_id, raw)
+    return formats(user_id)
 
 
 ALLOWED_TAGS = {"p", "br", "b", "strong", "i", "em", "u", "a", "div"}

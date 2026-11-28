@@ -8,7 +8,7 @@ const APPS = [
   { id: "chat", perm: "chat", short: "Chat", label: "Chat", icon: "chat", href: "#/chat", role: "viewer", desc: "Kanäle, Gruppen, Dateien und Claude" },
   { id: "db", perm: "datenbank", short: "Daten", label: "Datenbank", icon: "database", href: "#/datenbank", role: "viewer", desc: "Kandidaten, Kunden und Aufträge" },
   { id: "cal", perm: "kalender", short: "Kalender", label: "Kalender", icon: "calendar", href: "#/kalender", role: "viewer", desc: "Termine für dich und das Team" },
-  { id: "admin", short: "Mehr", label: "Verwaltung", icon: "gear", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen" },
+  { id: "admin", short: "Mehr", label: "Verwaltung", icon: "gear", href: "#/einstellungen", role: "viewer", desc: "Team, Zugänge, Protokoll, Einstellungen", hidden: true },   // nur über das Konto-Menü
 ];
 const SUBNAV = {
   mail: [["#/mail", "Übersicht", "viewer"], ["#/mail/posteingang", "Posteingang", "viewer"], ["#/mail/routinen", "Routinen", "viewer"], ["#/mail/freigaben", "Freigaben", "viewer"],
@@ -62,7 +62,7 @@ NARROW.addEventListener("change", () => { if (ME && ME.user) render(true); });
 function sidebar(active, app) {
   const st = navState();
   const mini = !!st.collapsed || NARROW.matches;
-  const groups = APPS.filter((a) => !a.perm || perm(a.perm)).map((a) => {
+  const groups = APPS.filter((a) => !a.hidden && (!a.perm || perm(a.perm))).map((a) => {
     const subs = (SUBNAV[a.id] || []).filter((n) => n[2] === "viewer" || perm(n[2]));
     const open = subs.length > 0 && (st.open && a.id in st.open ? !!st.open[a.id] : a.id === app);
     const list = subs.length ? h("ul", { class: "nav-sub", hidden: !open || mini }, subs.map(([href, label]) => h("li", {},
@@ -81,16 +81,77 @@ function sidebar(active, app) {
   });
   const toggle = NARROW.matches ? null : iconBtn("panel", mini ? "Seitenleiste ausklappen" : "Seitenleiste einklappen",
     () => { const s = navState(); s.collapsed = !mini; saveNav(s); render(true); }, "sm side-toggle" + (mini ? "" : " tip-left"));
-  const initials = (ME.user.name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
   return h("aside", { class: "side" + (mini ? " mini" : "") },
     h("div", { class: "side-h" },
       h("a", { href: "#/", class: "brand", "aria-label": "Zur Startseite" }, mini ? h("img", { src: "/static/icon.svg", alt: "Unitpool", class: "logo-mark", width: 22, height: 22 })
         : h("img", { src: "/static/logo.png", alt: "Unitpool", class: "logo", width: 110, height: 23 })), toggle),
     h("nav", { class: "side-nav", "aria-label": "Bereiche" }, groups),
-    h("div", { class: "side-f" },
-      h("span", { class: "avatar", "aria-hidden": "true" }, initials),
-      mini ? null : h("div", { class: "grow side-me" }, h("div", { class: "clip" }, ME.user.name), h("div", { class: "small muted clip" }, ROLE[ME.user.role] || "")),
-      iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "sm" + (mini ? "" : " tip-left"))));
+    h("div", { class: "side-f" }, accountButton(mini ? "mini" : "full")));
+}
+
+// ------------------------------------------------------------ Konto-Menü (Klick auf den eigenen Namen)
+function initials() { return (ME.user.name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase(); }
+function accountButton(kind) {
+  const label = "Konto und Einstellungen (" + ME.user.name + ")";
+  const b = h("button", { type: "button", class: "me-btn " + kind, "aria-haspopup": "menu", "aria-expanded": "false",
+    "aria-label": kind === "full" ? null : label, "data-tip": kind === "mini" ? label : null,
+    onclick: () => (document.querySelector(".menu") ? closeMenu() : openAccountMenu(b, kind)) },
+    h("span", { class: "avatar", "aria-hidden": "true" }, initials()),
+    kind === "full" ? [h("span", { class: "grow side-me" }, h("span", { class: "clip" }, ME.user.name), h("span", { class: "small muted clip" }, ROLE[ME.user.role] || "")),
+      icon("chevud")] : null);
+  return b;
+}
+let menuCleanup = null;
+function closeMenu(focusBack) {
+  const m = document.querySelector(".menu");
+  if (!m) return;
+  m.remove();
+  if (menuCleanup) menuCleanup(focusBack);
+  menuCleanup = null;
+}
+function openAccountMenu(anchor, kind) {
+  closeMenu();
+  const go = (href) => () => { closeMenu(); location.hash = href; };
+  const item = (ic, label, onclick, cls) => h("button", { type: "button", role: "menuitem", class: "menu-item " + (cls || ""), onclick }, icon(ic), h("span", { class: "grow" }, label));
+  const cur = getTheme();
+  const themes = h("div", { class: "menu-theme", role: "group", "aria-label": "Design" }, Object.entries(THEMES).map(([k, [label, ic]]) =>
+    h("button", { type: "button", role: "menuitemradio", "aria-checked": cur === k ? "true" : "false", class: cur === k ? "on" : null,
+      "aria-label": label, title: label.replace("Design: ", ""), onclick: () => { setTheme(k); closeMenu(); render(true); } }, icon(ic))));
+  const menu = h("div", { class: "menu " + kind, role: "menu", "aria-label": "Konto" },
+    h("div", { class: "menu-h" }, h("div", { class: "clip menu-name" }, ME.user.name), h("div", { class: "small muted clip" }, ME.user.email)),
+    item("user", "Konto", go("#/einstellungen/konto")),
+    perm("mail") ? item("mail", "Mail-Formate", go("#/einstellungen/mails")) : null,
+    item("spark", "Claude", go("#/einstellungen/claude")),
+    item("sliders", "Alle Einstellungen", go("#/einstellungen")),
+    h("div", { class: "menu-row" }, h("span", { class: "grow" }, "Design"), themes),
+    h("div", { class: "menu-sep", role: "separator" }),
+    perm("team") ? item("users", "Team und Zugänge", go("#/team")) : null,
+    perm("rechte") ? item("shield", "Rechte", go("#/rechte")) : null,
+    perm("protokoll") ? item("list", "Protokoll", go("#/protokoll")) : null,
+    item("logout", "Abmelden", () => { closeMenu(); logout(); }));
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect();
+  if (kind === "phone") { menu.style.top = (r.bottom + 6) + "px"; menu.style.right = Math.max(8, innerWidth - r.right) + "px"; }
+  else { menu.style.bottom = (innerHeight - r.top + 6) + "px"; menu.style.left = (kind === "mini" ? r.right + 8 : r.left) + "px"; if (kind === "mini") menu.style.bottom = Math.max(8, innerHeight - r.bottom) + "px"; }
+  anchor.setAttribute("aria-expanded", "true");
+  const items = () => [...menu.querySelectorAll("[role^=menuitem]")];
+  items()[0].focus();
+  const onKey = (e) => {
+    const list = items(), i = list.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); closeMenu(true); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); list[(i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length].focus(); }
+    else if (e.key === "Home" || e.key === "End") { e.preventDefault(); list[e.key === "Home" ? 0 : list.length - 1].focus(); }
+    else if (e.key === "Tab") closeMenu();
+  };
+  const onDown = (e) => { if (!menu.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
+  menu.addEventListener("keydown", onKey);
+  document.addEventListener("mousedown", onDown, true);
+  window.addEventListener("hashchange", () => closeMenu(), { once: true });
+  menuCleanup = (focusBack) => {
+    document.removeEventListener("mousedown", onDown, true);
+    anchor.setAttribute("aria-expanded", "false");
+    if (focusBack && anchor.isConnected) anchor.focus();
+  };
 }
 
 function crumbs(active, app) {
@@ -101,7 +162,7 @@ function crumbs(active, app) {
 }
 
 function shell(content, active, app) {
-  const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => !a.perm || perm(a.perm)).map((a) =>
+  const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => !a.hidden && (!a.perm || perm(a.perm))).map((a) =>
     h("a", { href: a.href, class: "tab" + (a.id === app ? " on" : ""), "data-app": a.id, "aria-current": a.id === app ? "page" : null },
       icon(a.icon), h("span", { class: "lbl-s" }, a.short), appCount(a.id))));
   const notices = app === "mail" ? [
@@ -120,7 +181,7 @@ function shell(content, active, app) {
     h("a", { href: "#/", class: "brand only-phone", "aria-label": "Zur Startseite" }, h("img", { src: "/static/icon.svg", alt: "Unitpool", class: "logo-mark", width: 24, height: 24 })),
     crumbs(active, app),
     h("div", { class: "top-r" }, notices.length ? h("div", { class: "notices" }, notices) : null, inboxBtn, bellButton(), themeButton(), kill,
-      iconBtn("logout", "Abmelden (" + ME.user.name + ")", logout, "only-phone tip-left tip-down")));
+      h("span", { class: "only-phone" }, accountButton("phone"))));
   const banners = [];
   if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, keine Mail wird verschickt."));
   return h("div", { class: "env layout" + (app === "chat" ? " is-chat" : "") }, sidebar(active, app),

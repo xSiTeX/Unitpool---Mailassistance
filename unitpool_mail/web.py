@@ -548,7 +548,8 @@ def connector_revoke(h, user, b, q, gid):
 @route("GET", "/api/mailprefs", "viewer")
 def mailprefs_get(h, user, b, q):
     """Eigenes Mail-Format: Schrift, Größe, Anrede-Stil, Gruß, Name, Signatur (Text oder HTML)."""
-    return {"prefs": compose.user_prefs(user["id"]), "defaults": compose.default_prefs(), "styles": compose.SALUTATION_STYLES}
+    return {"prefs": compose.user_prefs(user["id"]), "defaults": compose.default_prefs(), "styles": compose.SALUTATION_STYLES,
+            "formats": compose.formats(user["id"])}
 
 
 @route("GET", "/api/inbox", "viewer")
@@ -603,6 +604,38 @@ def mailprefs_put(h, user, b, q):
         raise ApiError(str(e))
     db.audit(user, "Mail-Format geändert")
     return {"prefs": p}
+
+
+@route("POST", "/api/mailprefs/formats", "viewer")
+def mailformat_save(h, user, b, q):
+    """Aktuelles Format unter einem Namen speichern (z. B. „Calibri 11“) und verwenden."""
+    try:
+        f = compose.save_format(user["id"], body_str(b, "name"), b.get("prefs") or {})
+    except compose.TemplateError as e:
+        raise ApiError(str(e))
+    db.audit(user, "Mail-Format gespeichert", f["active"])
+    return {"formats": f, "prefs": compose.user_prefs(user["id"])}
+
+
+@route("POST", "/api/mailprefs/formats/use", "viewer")
+def mailformat_use(h, user, b, q):
+    try:
+        f = compose.use_format(user["id"], body_str(b, "name"))
+    except compose.TemplateError as e:
+        raise ApiError(str(e))
+    db.audit(user, "Mail-Format gewechselt", f["active"])
+    return {"formats": f, "prefs": compose.user_prefs(user["id"])}
+
+
+@route("POST", "/api/mailprefs/formats/delete", "viewer")
+def mailformat_delete(h, user, b, q):
+    name = body_str(b, "name")
+    try:
+        f = compose.delete_format(user["id"], name)
+    except compose.TemplateError as e:
+        raise ApiError(str(e))
+    db.audit(user, "Mail-Format gelöscht", name)
+    return {"formats": f, "prefs": compose.user_prefs(user["id"])}
 
 
 @route("POST", "/api/setup")

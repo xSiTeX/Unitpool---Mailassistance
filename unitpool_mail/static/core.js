@@ -16,13 +16,16 @@ function applyTheme(t) {
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
 }
 applyTheme(getTheme());
+function setTheme(t) {
+  try { localStorage.setItem("unitpool-theme", t); } catch (e) { /* ohne Speicher gilt es nur bis zum Neuladen */ }
+  applyTheme(t);
+}
 function themeButton() {
   const order = ["system", "light", "dark"];
   const cur = getTheme();
   const next = order[(order.indexOf(cur) + 1) % order.length];
   return iconBtn(THEMES[cur][1], THEMES[cur][0] + " (wechseln zu " + THEMES[next][0].replace("Design: ", "") + ")", () => {
-    try { localStorage.setItem("unitpool-theme", next); } catch (e) { /* ohne Speicher gilt es nur bis zum Neuladen */ }
-    applyTheme(next); render(true);
+    setTheme(next); render(true);
   }, "tip-left tip-down");
 }
 
@@ -59,6 +62,10 @@ function h(tag, attrs, ...kids) {
 const ICONS = {
   panel: "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9 4v16",
   chevd: "m6 9 6 6 6-6",
+  chevud: "m7 15 5 5 5-5M7 9l5-5 5 5",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0",
+  server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  sliders: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3",
   home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z",
   repeat: "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3",

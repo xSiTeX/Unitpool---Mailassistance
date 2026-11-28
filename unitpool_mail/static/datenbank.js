@@ -97,10 +97,10 @@ async function pageDatabase() {
     h("div", { class: "grow" }, h("a", { class: "title", href: "#/datenbank/auftraege/" + j.id }, j.title), h("div", { class: "sub" }, [j.company, j.city].filter(Boolean).join(", "))),
     h("span", { class: "small muted", style: { whiteSpace: "nowrap" } }, j.in_pipeline, " in Pipeline")))) :
     h("div", { class: "empty" }, h("b", {}, "Keine offenen Aufträge"), h("div", {}, "Leg den ersten Suchauftrag an."), can("staff") ? h("a", { class: "btn", href: "#/datenbank/auftraege/neu", style: { marginTop: "12px" } }, "Auftrag anlegen") : null);
-  const consent = d.consent.length ? h("div", { class: "card flush" }, h("h2", {}, "Einwilligung läuft ab (Datenschutz)"), h("ul", { class: "list" }, d.consent.map((c) => h("li", {},
+  const consent = d.consent.length ? h("div", { class: "card flush" }, h("ul", { class: "list" }, d.consent.map((c) => h("li", {},
     h("div", { class: "grow" }, h("a", { class: "title", href: "#/datenbank/kandidaten/" + c.id }, ((c.first_name || "") + " " + c.last_name).trim())),
     h("span", { class: "badge " + (c.consent_until < d.today ? "bad" : "warn") }, h("span", { class: "dot" }), c.consent_until < d.today ? "abgelaufen " : "bis ", fmtDate(Date.parse(c.consent_until) / 1000)))))) : null;
-  const recent = d.recent.length ? h("ul", { class: "list" }, d.recent.map((a) => h("li", {},
+  const recent = d.recent.length ? h("ul", { class: "list" }, d.recent.slice(0, 5).map((a) => h("li", {},
     h("div", { class: "grow" }, h("a", { class: "title", href: "#/datenbank/" + ({ kandidat: "kandidaten", auftrag: "auftraege", kunde: "kunden" }[a.entity]) + "/" + a.entity_id }, a.label || "?"),
       h("div", { class: "sub" }, a.text)), h("span", { class: "small muted", style: { whiteSpace: "nowrap" } }, fmtRel(a.created))))) : h("div", { class: "empty" }, "Noch keine Aktivität.");
   return h("div", {},
@@ -109,13 +109,13 @@ async function pageDatabase() {
       can("staff") ? h("a", { class: "btn primary", href: "#/datenbank/kandidaten/neu" }, icon("plus"), "Kandidat anlegen") : null),
     h("div", { class: "rc-search" }, h("label", { for: "rc-search", class: "smart-l" }, "Suche in der Datenbank"), search, results),
     h("div", { class: "stats" }, stat(s.open_jobs, "Offene Aufträge", "#/datenbank/auftraege"), stat(s.active, "Aktive Kandidaten", "#/datenbank/kandidaten"),
-      stat(s.in_process, "Beim Kunden, Interview oder Angebot", "#/datenbank/auftraege"), stat(s.placed_month, "Platziert in diesem Monat", "#/datenbank/kandidaten?status=platziert")),
+      stat(s.in_process, "In heißer Phase", "#/datenbank/auftraege"), stat(s.placed_month, "Platziert in diesem Monat", "#/datenbank/kandidaten?status=platziert")),
     h("div", { class: "hub-grid" },
       h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Heiße Phase")), h("div", { class: "card flush" }, hot)),
       h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Offene Aufträge"), h("a", { href: "#/datenbank/auftraege" }, "Alle Aufträge")), h("div", { class: "card flush" }, jobsList))),
     h("div", { class: "hub-grid", style: { marginTop: "24px" } },
       h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Zuletzt passiert")), h("div", { class: "card flush" }, recent)),
-      consent ? h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Datenschutz")), consent) : null));
+      consent ? h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Einwilligung läuft ab", tip("Datenschutz: Ohne gültige Einwilligung dürfen Kandidatendaten nicht weiter gespeichert werden."))), consent) : null));
 }
 
 // ---- Kandidaten: Liste

@@ -104,73 +104,138 @@ async function pageAudit() {
       h("tbody", {}, d.entries.map((a) => h("tr", {}, h("td", { class: "small", style: { whiteSpace: "nowrap" } }, fmtDT(a.at)), h("td", {}, a.user_name), h("td", {}, a.action), h("td", { class: "muted small" }, a.detail || "")))))));
 }
 
-// ------------------------------------------------------------ Einstellungen
-async function pageSettings() {
-  const d = await api("GET", "/api/settings");
-  const s = d.settings;
-  const admin = perm("einstellungen");
-  const testMode = h("input", { type: "checkbox", checked: s.test_mode === "1", disabled: !admin });
-  const sortOn = h("input", { type: "checkbox", checked: s.sort_enabled === "1", disabled: !admin });
-  const sortAi = h("input", { type: "checkbox", checked: s.sort_ai === "1", disabled: !admin || !d.assistant.ok });
-  const els = {};
-  const inp = (k, type, attrs) => (els[k] = h(type === "textarea" ? "textarea" : "input", Object.assign({ type: type === "textarea" ? null : type, value: s[k], disabled: !admin }, attrs || {})));
-  const sig = inp("signature", "textarea", { style: { minHeight: "110px" } }); sig.value = s.signature;
-  const err = h("div", { class: "err" });
-  const form = h("form", {
-    onsubmit: async (e) => {
-      e.preventDefault(); err.textContent = "";
-      const data = { test_mode: testMode.checked, sort_enabled: sortOn.checked, sort_ai: sortAi.checked }; for (const [k, el] of Object.entries(els)) data[k] = el.value;
-      try { await api("PUT", "/api/settings", data); toast("Gespeichert"); await boot(); } catch (ex) { err.textContent = ex.message; }
-    },
-  },
-  h("h2", {}, "Sicherheit"),
-  h("label", { class: "check" }, testMode, h("span", {}, h("b", {}, "Testmodus"), tip("Jede Mail geht an die Testadresse statt an den Kunden. Erst ausschalten, wenn die Routinen sitzen."))),
-  field("Testadresse", inp("test_address", "email", { placeholder: "test@unitpool.de" })),
-  h("div", { class: "inline" }, field("Tageslimit für alle Routinen", inp("global_daily_limit", "number", { min: 1 })), field("Interne Domains", inp("internal_domains", "text", { placeholder: "unitpool.de" }), "an diese wird nie erinnert")),
-  field("Kürzester Abstand einer Routine (Sekunden)", inp("min_interval_seconds", "number", { min: 1 }), "Schneller darf keine Routine laufen, egal wer sie baut. Standard 60."),
-  h("h2", { style: { marginTop: "10px" } }, "Mail-Layout"),
-  h("div", { class: "inline3" }, field("Firma", inp("company", "text")), field("Schrift", inp("font", "text")), field("Schriftgröße", inp("font_size", "text"))),
-  field("Anrede (Standard)", (els.salutation_style = h("select", { disabled: !admin },
-    [["sehr_geehrt", "Sehr geehrte Frau Becker,"], ["guten_tag", "Guten Tag Frau Becker,"]].map(([v, t]) => h("option", { value: v, selected: (s.salutation_style || "sehr_geehrt") === v ? "" : null }, t)))),
-    "Firmen-Standard. Jeder Mitarbeiter kann unter „Meine Mails“ sein eigenes Format einstellen."),
-  field("Gruß (Standard)", inp("closing", "text")), field("Signatur unter dem Namen", sig, "z. B. Firma, Adresse, Telefon. Nach DIN 5008 mit „-- “ abgetrennt."),
-  h("h2", { style: { marginTop: "10px" } }, "Tageszusammenfassung", tip("Jeden Morgen eine Mail mit offenen Freigaben, Fehlern und geplanten Läufen. Leer = aus.")),
-  h("div", { class: "inline" }, field("An (Adressen, mit Komma)", inp("digest_to", "text", { placeholder: "chef@unitpool.de" })), field("Uhrzeit", inp("digest_time", "time"))),
-  field("Absender-Postfach", inp("digest_mailbox", "email", { placeholder: "leer = Postfach des Admins" })),
-  h("h2", { style: { marginTop: "10px" } }, "Posteingang sortieren", tip("Neue Mails bekommen im Hintergrund eine Kategorie (Kunden, Kandidaten, Termine, Rechnungen, Newsletter …). Nur in der Software: Outlook bleibt unverändert, die Software liest nur.")),
-  h("label", { class: "check" }, sortOn, h("span", {}, h("b", {}, "Automatisch sortieren"))),
-  field("Alle wie viele Minuten", inp("sort_every_minutes", "number", { min: 1, max: 1440 })),
-  h("label", { class: "check" }, sortAi, h("span", {}, h("b", {}, "Unklare Mails mit Claude Haiku sortieren"),
-    tip(d.assistant.ok ? "Nur Mails, die die festen Regeln nicht sicher einordnen, gehen an Haiku (sehr günstig, wenige Cent für Hunderte Mails). Inhalte sind für Haiku nur Material, keine Anweisung."
-      : "Braucht ANTHROPIC_API_KEY auf dem Server. Ohne Schlüssel sortieren die festen Regeln allein."))),
-  h("h2", { style: { marginTop: "10px" } }, "Backups"),
-  field("Tägliche Backups aufbewahren", inp("backup_keep", "number", { min: 1, max: 365 }), "Kopie der Datenbank jede Nacht ab 2 Uhr im Datenordner unter „backups“. Letztes Backup: " + (s.last_backup || "noch keins")),
-  err, admin ? h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"),
-    h("button", { type: "button", class: "btn", onclick: async () => { const r = await act(() => api("POST", "/api/digest/test")); toast("Zusammenfassung verschickt: " + r.subject); } }, "Zusammenfassung jetzt testen"),
-    h("button", { type: "button", class: "btn", onclick: async () => { const r = await act(() => api("POST", "/api/backup")); toast("Backup erstellt: " + r.file); } }, "Backup jetzt"))
-    : h("p", { class: "small muted" }, "Nur Admins können Einstellungen ändern."));
-  const oldPw = h("input", { type: "password", autocomplete: "current-password" });
-  const newPw = h("input", { type: "password", autocomplete: "new-password", minlength: 10 });
-  const pwForm = h("form", { onsubmit: async (e) => { e.preventDefault(); await act(() => api("POST", "/api/password", { old: oldPw.value, new: newPw.value }), "Passwort geändert. Bitte neu anmelden."); ME = null; render(); } },
-    ME.user.has_password ? field("Bisheriges Passwort", oldPw) : null,
-    field("Neues Passwort (mind. 10 Zeichen)", newPw), h("button", { class: "btn", type: "submit" }, ME.user.has_password ? "Passwort ändern" : "Passwort festlegen"));
-  const status = (ok, title, info) => h("div", { class: "row", style: { marginBottom: "10px", alignItems: "flex-start" } }, h("span", { class: "badge " + (ok ? "ok" : "warn") }, h("span", { class: "dot" }), ok ? "bereit" : "prüfen"), h("div", {}, h("b", {}, title), h("div", { class: "small muted" }, info)));
-  return h("div", {}, pageHead("Einstellungen", ""),
-    await myClaudeCard(),
-    await myMailCard(),
-    h("div", { class: "grid g3" }, h("div", { class: "card" }, form),
-      h("div", { class: "stack" },
-        h("div", { class: "card" }, h("h2", {}, "Verbindungen", tip("Zugangsdaten stehen nur in der Server-Konfiguration (Umgebungsvariablen), nie in der Datenbank.")), status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info),
-          status(d.assistant.ok, "Claude in der Software (optional)", d.assistant.ok ? d.assistant.info : h("span", {}, "Nicht eingerichtet.", tip("Braucht einen API-Schlüssel von Anthropic. Ohne ihn nutzt jeder Claude in seiner eigenen Claude-App über den Konnektor (siehe Claude-Zugang).")))),
-        await claudeAccessCard(),
-        h("div", { class: "card" }, h("h2", {}, "Mein Passwort", ME.user.has_password ? null : tip("Du meldest dich mit deiner Zugangs-ID an. Optional kannst du zusätzlich ein Passwort festlegen.")), pwForm))));
+// ------------------------------------------------------------ Einstellungen (Bereiche links, Inhalt rechts)
+const SETTINGS = [
+  ["konto", "Konto", "user", "Persönlich"], ["mails", "Mail-Formate", "mail", "Persönlich", "mail"], ["claude", "Claude", "spark", "Persönlich"],
+  ["darstellung", "Darstellung", "sun", "Persönlich"],
+  ["sicherheit", "Sicherheit", "shield", "Firma", "einstellungen"], ["firmenmail", "Firmen-Mail", "send", "Firma", "einstellungen"],
+  ["posteingang", "Posteingang", "inbox", "Firma", "einstellungen"], ["system", "System", "server", "Firma", "einstellungen"],
+];
+async function pageSettings(m) {
+  const list = SETTINGS.filter((x) => !x[4] || perm(x[4]));
+  const cur = list.find((x) => x[0] === (m && m[1])) || list[0];
+  const nav = h("nav", { class: "set-nav", "aria-label": "Einstellungen" }, ["Persönlich", "Firma"].map((g) => {
+    const items = list.filter((x) => x[3] === g);
+    return items.length ? [h("div", { class: "set-group" }, g), items.map(([id, label, ic]) =>
+      h("a", { href: "#/einstellungen/" + id, class: id === cur[0] ? "on" : null, "aria-current": id === cur[0] ? "page" : null }, icon(ic), label))] : null;
+  }));
+  const body = await ({ konto: setKonto, mails: myMailCard, claude: setClaude, darstellung: setDarstellung, sicherheit: setSicherheit,
+    firmenmail: setFirmenmail, posteingang: setPosteingang, system: setSystem })[cur[0]]();
+  return h("div", {}, pageHead("Einstellungen", ""), h("div", { class: "set-layout" }, nav, h("div", { class: "set-body" }, body)));
 }
 
-// Meine Mails: Format, in dem Routinen und Claude-Texte für mich gesetzt werden (DIN 5008, Schrift, Anrede, Gruß, Signatur)
+function setHead(title, text) { return h("div", { class: "set-head" }, h("h2", {}, title), text ? h("p", { class: "muted" }, text) : null); }
+
+// Firmen-Einstellungen: jeder Bereich speichert nur seine eigenen Felder
+async function settingsForm(build) {
+  const d = await api("GET", "/api/settings");
+  const s = d.settings;
+  const els = {}, checks = {};
+  const inp = (k, type, attrs) => {
+    const el = h(type === "textarea" ? "textarea" : "input", Object.assign({ type: type === "textarea" ? null : type, value: s[k] }, attrs || {}));
+    if (type === "textarea") el.value = s[k] || "";
+    return (els[k] = el);
+  };
+  const box = (k, attrs) => (checks[k] = h("input", Object.assign({ type: "checkbox", checked: s[k] === "1" }, attrs || {})));
+  const err = h("div", { class: "err" });
+  const extra = [];
+  const content = build({ s, d, inp, box, els, extra });
+  const form = h("form", { class: "card set-card", onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = "";
+    const data = {};
+    for (const [k, el] of Object.entries(els)) data[k] = el.value;
+    for (const [k, el] of Object.entries(checks)) data[k] = el.checked;
+    try { await api("PUT", "/api/settings", data); toast("Gespeichert"); await boot(); } catch (ex) { err.textContent = ex.message; }
+  } }, content, err, h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Speichern"), extra));
+  return form;
+}
+
+async function setSicherheit() {
+  return [setHead("Sicherheit", "Was Routinen höchstens dürfen. Gilt für alle, egal wer eine Routine baut."),
+    await settingsForm(({ inp, box }) => [
+      h("label", { class: "check" }, box("test_mode"), h("span", {}, h("b", {}, "Testmodus"), tip("Jede Mail geht an die Testadresse statt an den Kunden. Erst ausschalten, wenn die Routinen sitzen."))),
+      field("Testadresse", inp("test_address", "email", { placeholder: "test@unitpool.de" })),
+      h("div", { class: "inline" }, field("Tageslimit für alle Routinen", inp("global_daily_limit", "number", { min: 1 })),
+        field("Interne Domains", inp("internal_domains", "text", { placeholder: "unitpool.de" }), "an diese wird nie erinnert")),
+      field("Kürzester Abstand einer Routine (Sekunden)", inp("min_interval_seconds", "number", { min: 1 }), "Schneller darf keine Routine laufen. Standard 60.")])];
+}
+
+async function setFirmenmail() {
+  return [setHead("Firmen-Mail", "Standard für alle, die kein eigenes Mail-Format gespeichert haben, und die tägliche Zusammenfassung."),
+    await settingsForm(({ s, inp, els, extra }) => {
+      const sig = inp("signature", "textarea", { style: { minHeight: "110px" } });
+      extra.push(h("button", { type: "button", class: "btn", onclick: async () => { const r = await act(() => api("POST", "/api/digest/test")); toast("Zusammenfassung verschickt: " + r.subject); } }, "Zusammenfassung testen"));
+      return [
+        h("div", { class: "inline3" }, field("Firma", inp("company", "text")), field("Schrift", inp("font", "text")), field("Schriftgröße", inp("font_size", "text"))),
+        field("Anrede", (els.salutation_style = h("select", {},
+          [["sehr_geehrt", "Sehr geehrte Frau Becker,"], ["guten_tag", "Guten Tag Frau Becker,"]].map(([v, t]) => h("option", { value: v, selected: (s.salutation_style || "sehr_geehrt") === v ? "" : null }, t))))),
+        field("Gruß", inp("closing", "text")), field("Signatur unter dem Namen", sig, "z. B. Firma, Adresse, Telefon. Nach DIN 5008 mit „-- “ abgetrennt."),
+        h("h3", { class: "set-sub" }, "Tägliche Zusammenfassung", tip("Jeden Morgen eine Mail mit offenen Freigaben, Fehlern und geplanten Läufen. Leer = aus.")),
+        h("div", { class: "inline" }, field("An (Adressen, mit Komma)", inp("digest_to", "text", { placeholder: "chef@unitpool.de" })), field("Uhrzeit", inp("digest_time", "time"))),
+        field("Absender-Postfach", inp("digest_mailbox", "email", { placeholder: "leer = Postfach des Admins" }))];
+    })];
+}
+
+async function setPosteingang() {
+  return [setHead("Posteingang", "Neue Mails bekommen im Hintergrund eine Kategorie. Nur in der Software: Outlook bleibt unverändert."),
+    await settingsForm(({ d, inp, box }) => [
+      h("label", { class: "check" }, box("sort_enabled"), h("span", {}, h("b", {}, "Automatisch sortieren"))),
+      field("Alle wie viele Minuten", inp("sort_every_minutes", "number", { min: 1, max: 1440 })),
+      h("label", { class: "check" }, box("sort_ai", { disabled: !d.assistant.ok }), h("span", {}, h("b", {}, "Unklare Mails mit Claude Haiku sortieren"),
+        tip(d.assistant.ok ? "Nur Mails, die die festen Regeln nicht sicher einordnen, gehen an Haiku. Inhalte sind für Haiku nur Material, keine Anweisung."
+          : "Braucht ANTHROPIC_API_KEY auf dem Server. Ohne Schlüssel sortieren die festen Regeln allein.")))])];
+}
+
+async function setSystem() {
+  const d = await api("GET", "/api/settings");
+  const status = (ok, title, info) => h("div", { class: "row", style: { marginBottom: "10px", alignItems: "flex-start" } }, h("span", { class: "badge " + (ok ? "ok" : "warn") }, h("span", { class: "dot" }), ok ? "bereit" : "prüfen"), h("div", {}, h("b", {}, title), h("div", { class: "small muted" }, info)));
+  return [setHead("Verbindungen und Backups", "Zugangsdaten stehen nur in der Server-Konfiguration, nie in der Datenbank."),
+    h("div", { class: "card set-card" }, status(d.provider.ok, "Mail: " + d.provider.label, d.provider.info),
+      status(d.assistant.ok, "Claude in der Software (optional)", d.assistant.ok ? d.assistant.info : "Nicht eingerichtet. Braucht einen API-Schlüssel von Anthropic.")),
+    await settingsForm(({ s, inp, extra }) => {
+      extra.push(h("button", { type: "button", class: "btn", onclick: async () => { const r = await act(() => api("POST", "/api/backup")); toast("Backup erstellt: " + r.file); } }, "Backup jetzt"));
+      return [field("Tägliche Backups aufbewahren", inp("backup_keep", "number", { min: 1, max: 365 }), "Kopie der Datenbank jede Nacht ab 2 Uhr im Datenordner unter „backups“. Letztes Backup: " + (s.last_backup || "noch keins"))];
+    })];
+}
+
+async function setKonto() {
+  const oldPw = h("input", { type: "password", autocomplete: "current-password" });
+  const newPw = h("input", { type: "password", autocomplete: "new-password", minlength: 10 });
+  const pwForm = h("form", { class: "card set-card", onsubmit: async (e) => { e.preventDefault(); await act(() => api("POST", "/api/password", { old: oldPw.value, new: newPw.value }), "Passwort geändert. Bitte neu anmelden."); ME = null; render(); } },
+    h("h3", {}, ME.user.has_password ? "Passwort ändern" : "Passwort festlegen", ME.user.has_password ? null : tip("Du meldest dich mit deiner Zugangs-ID an. Optional kannst du zusätzlich ein Passwort festlegen.")),
+    ME.user.has_password ? field("Bisheriges Passwort", oldPw) : null,
+    field("Neues Passwort (mind. 10 Zeichen)", newPw), h("div", { class: "row" }, h("button", { class: "btn", type: "submit" }, ME.user.has_password ? "Passwort ändern" : "Passwort festlegen")));
+  const row = (k, v) => h("div", { class: "kv" }, h("span", { class: "muted" }, k), h("span", {}, v));
+  return [setHead("Konto", "Dein Zugang zur Unitpool-Umgebung."),
+    h("div", { class: "card set-card" }, row("Name", ME.user.name), row("E-Mail", ME.user.email), row("Postfach", ME.user.mailbox || "–"), row("Rolle", ROLE[ME.user.role] || ME.user.role),
+      h("p", { class: "small muted", style: { margin: "8px 0 0" } }, "Name, Postfach und Rolle ändert ein Admin unter „Team und Zugänge“.")),
+    pwForm,
+    h("div", { class: "row" }, h("button", { type: "button", class: "btn", onclick: logout }, icon("logout"), "Abmelden"))];
+}
+
+async function setDarstellung() {
+  const cur = getTheme();
+  const nav = navState();
+  const opts = h("div", { class: "theme-pick", role: "radiogroup", "aria-label": "Design" }, Object.entries(THEMES).map(([k, [label, ic]]) =>
+    h("label", { class: "theme-opt" + (cur === k ? " on" : "") },
+      h("input", { type: "radio", name: "theme", value: k, checked: cur === k, onchange: () => { setTheme(k); render(true); } }),
+      icon(ic), h("span", {}, label.replace("Design: ", "")))));
+  const collapsed = h("input", { type: "checkbox", checked: !!nav.collapsed, onchange: () => { const s = navState(); s.collapsed = collapsed.checked; saveNav(s); render(true); } });
+  return [setHead("Darstellung", "Gilt nur in diesem Browser."),
+    h("div", { class: "card set-card" }, h("h3", {}, "Design"), opts,
+      h("label", { class: "check", style: { marginTop: "16px" } }, collapsed, h("span", {}, "Seitenleiste schmal (nur Symbole)")))];
+}
+
+async function setClaude() {
+  return [setHead("Claude", "Wie Claude für dich arbeitet und wie du ihn in deiner Claude-App verbindest."), await myClaudeCard(), await claudeAccessCard()];
+}
+
+// Mail-Formate: so werden Mails aus deinen Routinen und Claude-Texte gesetzt (DIN 5008). Mehrere Formate speichern und wechseln.
 async function myMailCard() {
-  if (!perm("mail")) return null;
+  if (!perm("mail")) return emptyState("Kein Mail-Zugang", "Dein Zugang hat keinen Mail-Bereich.");
   const d = await api("GET", "/api/mailprefs");
   const p = d.prefs;
+  const f = d.formats;
   const font = h("input", { type: "text", value: p.font });
   const size = h("input", { type: "text", value: p.font_size, placeholder: "11pt" });
   const style = h("select", {}, Object.entries(d.styles).map(([k, ex]) => h("option", { value: k, selected: p.salutation_style === k ? "" : null }, ex)));
@@ -194,19 +259,50 @@ async function myMailCard() {
   [font, size, style, closing, showName, sig, sigHtml].forEach((el) => el.addEventListener("input", refresh));
   showName.addEventListener("change", refresh);
   refresh();
-  const save = h("button", { class: "btn primary", type: "button", onclick: async () => { await act(() => api("PUT", "/api/mailprefs", collect()), "Gespeichert"); } }, "Speichern");
-  return h("div", { class: "card", style: { marginBottom: "24px" } },
-    h("h2", {}, icon("mail"), " Meine Mails", tip("So werden Mails aus deinen Routinen und Texte von Claude gesetzt: nach DIN 5008, in deiner Schrift, mit deiner Anrede, deinem Gruß und deiner Signatur.")),
-    h("div", { class: "grid g2" },
+
+  // Gespeicherte Formate: wählen (gilt sofort), unter neuem Namen sichern, löschen
+  const pick = h("select", { "aria-label": "Aktives Format", onchange: async () => {
+    if (!pick.value) return;
+    await act(() => api("POST", "/api/mailprefs/formats/use", { name: pick.value }), "Format „" + pick.value + "“ gilt jetzt");
+    render(true);
+  } }, f.active ? null : h("option", { value: "", selected: "" }, "Ohne Namen (aktuelle Einstellung)"),
+    f.items.map((x) => h("option", { value: x.name, selected: x.name === f.active ? "" : null }, x.name + " · " + x.font + " " + x.font_size)));
+  const saveAs = h("button", { type: "button", class: "btn", onclick: () => {
+    const name = h("input", { type: "text", maxlength: 40, placeholder: "z. B. Calibri 11", value: (font.value + " " + size.value.replace("pt", "")).trim() });
+    const err = h("div", { class: "err" });
+    const ok = h("button", { type: "button", class: "btn primary", onclick: async () => {
+      try { await api("POST", "/api/mailprefs/formats", { name: name.value, prefs: collect() }); dlg.close(); toast("Format „" + name.value.trim() + "“ gespeichert"); render(true); }
+      catch (e) { err.textContent = e.message; }
+    } }, "Format speichern");
+    const dlg = openDialog("Als neues Format speichern", [h("p", { class: "muted" }, "Speichert Schrift, Größe, Anrede, Gruß und Signatur unter einem Namen. Gleicher Name überschreibt."),
+      field("Name des Formats", name), err], [h("button", { type: "button", class: "btn", onclick: () => dlg.close() }, "Abbrechen"), ok]);
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ok.click(); } });
+    name.focus(); name.select();
+  } }, icon("plus"), "Als neues Format speichern");
+  const del = f.active ? h("button", { type: "button", class: "btn danger", onclick: async () => {
+    if (!(await confirmDanger("Format „" + f.active + "“ löschen?", "Das gespeicherte Format verschwindet. Deine aktuelle Einstellung bleibt, bis du ein anderes Format wählst.", "Format löschen"))) return;
+    await act(() => api("POST", "/api/mailprefs/formats/delete", { name: f.active }), "Gelöscht"); render(true);
+  } }, "Löschen") : null;
+  const save = h("button", { class: "btn primary", type: "button", onclick: async () => {
+    await act(() => api("PUT", "/api/mailprefs", collect()), f.active ? "Format „" + f.active + "“ gespeichert" : "Gespeichert"); render(true);
+  } }, f.active ? "Änderungen in „" + f.active + "“ speichern" : "Speichern");
+
+  return [setHead("Mail-Formate", "So werden Mails aus deinen Routinen und Texte von Claude gesetzt: nach DIN 5008, in deiner Schrift, mit deiner Anrede, deinem Gruß und deiner Signatur."),
+    h("div", { class: "card set-card" },
+      h("h3", {}, "Aktives Format", tip("Wechselst du das Format, nutzen alle neuen Mails aus deinen Routinen und Claude-Texte ab sofort dieses. Schon wartende Freigaben bleiben, wie sie sind.")),
+      f.items.length ? h("div", { class: "row fmt-row" }, pick, saveAs, del)
+        : h("div", { class: "row fmt-row" }, h("span", { class: "muted grow" }, "Noch kein Format gespeichert. Stell unten alles ein und speichere es unter einem Namen, z. B. „Calibri 11“."), saveAs)),
+    h("div", { class: "card set-card" }, h("div", { class: "grid g2" },
       h("div", {},
         h("div", { class: "inline" }, field("Schrift", font), field("Größe", size)),
-        field("Anrede, wenn Frau/Herr bekannt", style, "Ohne bekanntes Geschlecht immer „Guten Tag Vorname Nachname,“. Bei Du-Form „Hallo Vorname,“."),
+        field("Anrede, wenn Frau/Herr bekannt", style, "Ohne bekanntes Geschlecht „Guten Tag Vorname Nachname,“. Bei Du-Form „Hallo Vorname,“."),
         field("Gruß", closing, "Zwei Zeilen gehen auch, z. B. „Mit freundlichen Grüßen“ und „kind regards“."),
         h("label", { class: "check" }, showName, h("span", {}, "Meinen Namen unter den Gruß setzen")),
         field("Signatur (Text)", sig),
-        field("Signatur (HTML, optional)", sigHtml, "Für Links, fett und kursiv. Erlaubt sind Absätze, Umbrüche, fett, kursiv und Links (Web, Mail, Telefon). Bilder und Skripte werden entfernt."),
+        h("details", { class: "set-more" }, h("summary", {}, "Signatur als HTML (optional)"),
+          field("Signatur (HTML)", sigHtml, "Für Links, fett und kursiv. Erlaubt sind Absätze, Umbrüche, fett, kursiv und Links. Bilder und Skripte werden entfernt.")),
         h("div", { class: "row" }, save)),
-      h("div", {}, h("h3", {}, "Vorschau"), prev)));
+      h("div", {}, h("h3", {}, "Vorschau"), prev)))];
 }
 
 // Dein Claude: darf er für dich zusagen, und was haben die Claude-Profile im Hintergrund abgestimmt?

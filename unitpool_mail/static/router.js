@@ -37,7 +37,7 @@ const ROUTES = [
   [/^#\/team$/, pageTeam, "#/team", "admin"],
   [/^#\/rechte$/, pageRights, "#/rechte", "admin"],
   [/^#\/protokoll$/, pageAudit, "#/protokoll", "admin"],
-  [/^#\/einstellungen$/, pageSettings, "#/einstellungen", "admin"],
+  [/^#\/einstellungen(?:\/(\w+))?$/, pageSettings, "#/einstellungen", "admin"],
 ];
 const OLD = /^#\/(routinen|freigaben|laeufe|vorlagen|kontakte)(.*)$/;   // Adressen aus Version 0.4
 

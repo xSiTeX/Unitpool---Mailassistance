@@ -12,12 +12,12 @@ async function pageOverview() {
     modeBadge(r.mode), routineBadge(r),
     can("staff") ? h("button", { class: "btn sm", disabled: r.running || ME.kill_switch, onclick: () => runNow(r.id) }, icon("play"), "Starten") : null)))
     : emptyState("Noch keine Routine", "Lege die erste an: beschreib sie Claude oder stell sie selbst zusammen. Zum Beispiel Zwischenstände an Kandidaten, Mails an feste Adressen oder ein Wochenbericht.", can("staff") ? h("a", { class: "btn primary", href: "#/mail/routinen/neu" }, icon("plus"), "Neue Routine") : null);
-  const runs = d.runs.length ? h("ul", { class: "list" }, d.runs.map((r) => h("li", {},
+  const runs = d.runs.length ? h("ul", { class: "list" }, d.runs.slice(0, 5).map((r) => h("li", {},
     h("div", { class: "grow" }, h("a", { href: "#/mail/laeufe/" + r.id, class: "title" }, r.routine || "Routine"),
       h("div", { class: "sub" }, fmtDT(r.started), " · ", r.started_by, " · ", r.found, " gefunden, ", r.queued, " zur Freigabe, ", r.sent, " gesendet")),
     badge(RUN_STATUS, r.status))))
     : emptyState("Noch keine Läufe", "Sobald eine Routine läuft, steht sie hier.");
-  const act_ = d.activity.length ? h("ul", { class: "list" }, d.activity.map((a) => h("li", {},
+  const act_ = d.activity.length ? h("ul", { class: "list" }, d.activity.slice(0, 6).map((a) => h("li", {},
     h("div", { class: "grow" }, h("div", { class: "title", style: { fontWeight: 520 } }, a.action, a.detail ? h("span", { class: "muted" }, " · ", a.detail) : null),
       h("div", { class: "sub" }, a.user_name, " · ", fmtRel(a.at))))))
     : emptyState("Noch nichts passiert", "");
@@ -29,8 +29,8 @@ async function pageOverview() {
       stat(s.sent_today + " / " + s.limit, "heute gesendet (Tageslimit)"), stat(s.errors, "Fehler (7 Tage)", true)),
     h("div", { class: "grid g3" },
       h("div", { class: "stack" }, h("div", { class: "card flush" }, h("h2", {}, "Routinen"), routines),
-        h("div", { class: "card flush" }, h("h2", {}, "Letzte Läufe"), runs)),
-      h("div", { class: "card flush" }, h("h2", {}, "Aktivität"), act_)));
+        h("div", { class: "card flush" }, h("h2", { class: "h-link" }, "Letzte Läufe", h("a", { href: "#/mail/laeufe" }, "Alle Läufe")), runs)),
+      h("div", { class: "card flush" }, h("h2", { class: "h-link" }, "Aktivität", perm("protokoll") ? h("a", { href: "#/protokoll" }, "Ganzes Protokoll") : null), act_)));
 }
 
 async function runNow(id) {
