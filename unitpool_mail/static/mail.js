@@ -340,22 +340,35 @@ async function pageRoutineDetail(id) {
     h("div", { style: { marginTop: "16px" } }, previewBox));
 }
 
-// ------------------------------------------------------------ Posteingang (sortiert)
-// Muster „Split Pane“: Ohne gewählte Mail füllt die Liste die ganze Breite (eine Zeile je Mail). Klick öffnet die Mail
-// rechts, die Liste wird schmal; Schließen (X oder Esc) geht zurück zur ganzen Liste. Pfeiltasten wechseln.
-// Handy: Tippen öffnet die Mail als eigene Seite. Mailtexte sind fremder Inhalt: nur als Text einsetzen (dir=auto für
-// gemischte Schriften wie Arabisch und Deutsch).
+// ------------------------------------------------------------ Posteingang wie Outlook
+// Drei Spalten wie in Outlook: links Ordner (Kategorien), Mitte die Mails (nach Tagen gruppiert, oben „Relevant“ und
+// „Sonstige“), rechts der Lesebereich. Beim Öffnen ist keine Mail gewählt. Pfeiltasten wechseln, Esc schließt.
+// Gelesen/ungelesen gilt nur in der Software; Outlook bleibt unverändert. Handy: Ordner als Auswahl, Mail als eigene Seite.
+// Mailtexte sind fremder Inhalt: nur als Text einsetzen (dir=auto für gemischte Schriften wie Arabisch und Deutsch).
 const SORT_SOURCE = { regel: "Regel", haiku: "Haiku", hand: "von Hand" };
 const PHONE = window.matchMedia("(max-width: 760px)");
+const FOLDER_ICON = { kandidat: "users", bewerbung: "file", kunde: "briefcase", termin: "calendar", rechnung: "receipt", intern: "chat",
+  sonstiges: "mail", benachrichtigung: "bell", newsletter: "megaphone", automatisch: "repeat" };
 let INBOX_SEL = null;
+let INBOX_VIEW = { folder: "", tab: "relevant" };
 window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#/mail/posteingang")) INBOX_SEL = null; });
 
 function shortTime(ts) {
   const d = new Date(ts * 1000), now = new Date();
   if (d.toDateString() === now.toDateString()) return fmtTime(ts);
-  const y = addDays(startOfDay(now), -1);
-  if (startOfDay(d).getTime() === y.getTime()) return "Gestern";
+  const diff = (startOfDay(now) - startOfDay(d)) / 86400000;
+  if (diff < 7) return wdName(d) + " " + fmtTime(ts);
   return pad(d.getDate()) + "." + pad(d.getMonth() + 1) + "." + (d.getFullYear() !== now.getFullYear() ? String(d.getFullYear()).slice(2) : "");
+}
+function dayGroup(ts) {
+  const now = new Date(), d = new Date(ts * 1000);
+  const diff = Math.round((startOfDay(now) - startOfDay(d)) / 86400000);
+  if (diff <= 0) return "Heute";
+  if (diff === 1) return "Gestern";
+  if (startOfDay(d) >= startOfWeek(now)) return "Diese Woche";
+  if (startOfDay(d) >= addDays(startOfWeek(now), -7)) return "Letzte Woche";
+  if (d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear()) return "Diesen Monat";
+  return "Älter";
 }
 
 function categorySelect(m, cats, after) {
@@ -369,9 +382,17 @@ function categorySelect(m, cats, after) {
   return sel;
 }
 
-function senderInitial(m) { return ((m.from_name || m.from_email || "?").replace(/[^\p{L}\p{N}]/gu, "")[0] || "?").toUpperCase(); }
+function senderInitials(m) {
+  const n = (m.from_name || m.from_email || "?").replace(/<.*?>/g, "").trim();
+  const w = n.split(/[\s@._-]+/).filter((x) => /[\p{L}\p{N}]/u.test(x));
+  return ((w[0] || "?")[0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase();
+}
+// feste Farbe je Absender (wie Outlook), gedämpft
+function senderHue(m) { let x = 0; for (const c of (m.from_email || m.from_name || "")) x = (x * 31 + c.charCodeAt(0)) % 360; return x; }
+function senderAvatar(m, cls) {
+  return h("span", { class: "ol-av " + (cls || ""), style: "--h:" + senderHue(m), "aria-hidden": "true" }, senderInitials(m));
+}
 
-// Mailtext in Absätze teilen; jeder Absatz bekommt seine eigene Schreibrichtung
 function mailParagraphs(text) {
   const parts = String(text || "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   return parts.length ? parts.map((p) => h("p", { dir: "auto" }, p)) : [h("p", { class: "muted" }, "(kein Text)")];
@@ -379,62 +400,148 @@ function mailParagraphs(text) {
 
 function readerView(m, cats, opts) {
   opts = opts || {};
+  const to = (m.to || []).map((t) => Array.isArray(t) ? (t[0] || t[1]) : (t.name || t.address || t)).filter(Boolean).join(", ");
   return [
-    h("div", { class: "reader-h" },
-      h("div", { class: "reader-top" },
-        h("h2", { dir: "auto" }, m.subject || "(ohne Betreff)"),
-        opts.close ? iconBtn("x", "Mail schließen (Esc)", opts.close, "sm tip-left") : null),
-      h("div", { class: "reader-from" },
-        h("span", { class: "avatar", "aria-hidden": "true" }, senderInitial(m)),
+    h("div", { class: "ol-rbar" },
+      opts.onUnread && perm("mail.bearbeiten") ? h("button", { type: "button", class: "btn sm ghost", onclick: opts.onUnread }, icon("mail"), "Als ungelesen markieren") : null,
+      h("span", { class: "grow" }),
+      h("span", { class: "ol-rcat" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), categorySelect(m, cats, opts.after),
+        tip("Sortiert: " + (SORT_SOURCE[m.source] || m.source) + (m.reason ? " · " + m.reason : "") + ". Änderst du die Kategorie, merkt sich die Software den Absender.")),
+      opts.close ? iconBtn("x", "Schließen (Esc)", opts.close, "sm tip-left") : null),
+    h("div", { class: "ol-rhead" },
+      h("h2", { dir: "auto" }, m.subject || "(ohne Betreff)"),
+      h("div", { class: "ol-rfrom" }, senderAvatar(m, "lg"),
         h("div", { class: "grow" },
           h("div", { class: "clip" }, h("b", { dir: "auto" }, m.from_name || m.from_email || "(ohne Absender)"),
             m.from_name ? h("span", { class: "muted" }, " <" + m.from_email + ">") : null),
-          h("div", { class: "small muted" }, fmtDT(m.at))),
-        h("div", { class: "reader-cat" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), categorySelect(m, cats, opts.after),
-          tip("Sortiert: " + (SORT_SOURCE[m.source] || m.source) + (m.reason ? " · " + m.reason : "") + ". Änderst du die Kategorie, merkt sich die Software den Absender.")))),
-    h("div", { class: "reader-b" }, m.error ? h("p", { class: "small err" }, m.error) : null,
+          to ? h("div", { class: "small muted clip" }, "An: ", to) : null),
+        h("span", { class: "small muted ol-rdate" }, fmtDT(m.at)))),
+    h("div", { class: "ol-rbody" }, m.error ? h("p", { class: "small err" }, m.error) : null,
       h("div", { class: "reader-text" }, mailParagraphs(m.text || m.preview))),
   ];
 }
 
 async function pageInbox() {
-  const cat = new URLSearchParams(location.hash.split("?")[1] || "").get("cat") || "";
-  const d = await api("GET", "/api/inbox" + (cat ? "?cat=" + encodeURIComponent(cat) : ""));
+  const d = await api("GET", "/api/inbox");
   scheduleRefresh(60000);
-  const total = Object.values(d.counts).reduce((a, b) => a + b, 0);
   const canEdit = perm("mail.bearbeiten");
+  const quiet = new Set(d.quiet || []);
+  const q0 = new URLSearchParams(location.hash.split("?")[1] || "").get("cat");
+  if (q0 !== null) INBOX_VIEW.folder = q0;
   const run = async () => { const r = await act(() => api("POST", "/api/inbox/run")); toast(r.new ? r.new + " neue Mails sortiert" : "Keine neuen Mails"); boot(); };
+  const items = d.items.map((m) => Object.assign(m, { unread: !m.read_at }));
+  const total = items.length;
 
-  const reader = h("section", { class: "reader", "aria-label": "Gewählte Mail", tabindex: "-1" });
-  const box = h("div", { class: "inbox" });
-  let seq = 0;
-  const close = () => {
-    INBOX_SEL = null; seq++;
-    const was = rows.find((r) => r.getAttribute("aria-selected") === "true");
-    rows.forEach((r) => { r.setAttribute("aria-selected", "false"); r.tabIndex = -1; });
-    box.classList.remove("reading"); reader.replaceChildren();
-    const f = was || visible()[0]; if (f) { f.tabIndex = 0; f.focus(); }
+  // ---- Ordner links
+  const folderCount = (key) => items.filter((m) => m.unread && (!key || m.category === key)).length;
+  const folderRows = {};
+  const folderItem = (key, label, ic) => {
+    const n = h("span", { class: "ol-fn" });
+    const a = h("button", { type: "button", class: "ol-f", onclick: () => setFolder(key) }, icon(ic), h("span", { class: "grow clip" }, label), n);
+    folderRows[key] = { a, n };
+    return a;
   };
-  async function show(m) {
-    const my = ++seq;
-    const opts = { close, after: () => render(true) };
-    reader.replaceChildren(...readerView(m, d.categories, opts));
-    try {
-      const full = await api("GET", "/api/inbox/" + m.id);
-      if (my === seq) reader.replaceChildren(...readerView(full, d.categories, opts));
-    } catch (e) { /* Vorschau bleibt stehen */ }
-  }
-  const rows = d.items.map((m) => {
-    const li = h("li", { role: "option", tabindex: "-1", "aria-selected": "false" },
-      h("span", { class: "m-from", dir: "auto" }, m.from_name || m.from_email || "(ohne Absender)"),
-      h("span", { class: "m-text" }, h("span", { class: "m-subj", dir: "auto" }, m.subject || "(ohne Betreff)"),
-        m.preview ? h("span", { class: "m-prev", dir: "auto" }, m.preview) : null),
-      cat ? null : h("span", { class: "m-cat" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), m.label),
-      h("span", { class: "m-time" }, shortTime(m.at)));
+  const folders = h("nav", { class: "ol-folders", "aria-label": "Ordner" },
+    h("div", { class: "ol-fh" }, "Posteingang"),
+    folderItem("", "Alle Mails", "inbox"),
+    d.categories.filter((c) => d.counts[c.key]).map((c) => folderItem(c.key, c.label, FOLDER_ICON[c.key] || "mail")),
+    h("div", { class: "ol-fnote small muted" }, "Sortiert automatisch, nur in der Software.",
+      tip("Neue Mails bekommen im Hintergrund eine Kategorie. Outlook bleibt unverändert. ",
+        d.ai.on && d.ai.available ? "Unklare Mails sortiert Claude Haiku." : d.ai.available ? "Haiku ist aus (Einstellungen)." : "Feste Regeln sortieren, Haiku braucht einen API-Schlüssel.")),
+    !d.enabled ? h("div", { class: "ol-fnote small muted" }, "Automatische Sortierung ist aus (Einstellungen → Posteingang).") : null);
+  const phoneFolder = h("select", { class: "ol-fsel", "aria-label": "Ordner", onchange: () => setFolder(phoneFolder.value) },
+    h("option", { value: "" }, "Alle Mails (" + total + ")"),
+    d.categories.filter((c) => d.counts[c.key]).map((c) => h("option", { value: c.key }, c.label + " (" + d.counts[c.key] + ")")));
+  const updateCounts = () => {
+    for (const [k, r] of Object.entries(folderRows)) { const u = folderCount(k); r.n.textContent = u || ""; r.a.classList.toggle("has-unread", !!u); }
+    tabRel.querySelector(".n").textContent = items.filter((m) => m.unread && !quiet.has(m.category)).length || "";
+    tabOth.querySelector(".n").textContent = items.filter((m) => m.unread && quiet.has(m.category)).length || "";
+  };
+
+  // ---- Mails in der Mitte
+  const reader = h("section", { class: "ol-reader", "aria-label": "Lesebereich", tabindex: "-1" });
+  const emptyReader = () => reader.replaceChildren(h("div", { class: "ol-empty" }, icon("mail"), h("b", {}, "Wähle eine Mail aus, um sie zu lesen."), h("div", { class: "small" }, "Nichts ausgewählt")));
+  const rows = items.map((m) => {
+    const li = h("li", { role: "option", tabindex: "-1", "aria-selected": "false", class: m.unread ? "unread" : "" },
+      senderAvatar(m),
+      h("div", { class: "ol-mt" },
+        h("div", { class: "ol-l1" }, h("span", { class: "ol-from", dir: "auto" }, m.from_name || m.from_email || "(ohne Absender)"), h("span", { class: "ol-time" }, shortTime(m.at))),
+        h("div", { class: "ol-subj", dir: "auto" }, m.subject || "(ohne Betreff)"),
+        h("div", { class: "ol-l3" }, h("span", { class: "ol-prev", dir: "auto" }, m.preview || ""),
+          h("span", { class: "ol-tag" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), m.label))));
     li._m = m;
     li.onclick = () => select(li, true);
     return li;
   });
+  const list = h("ul", { class: "ol-mails", role: "listbox", "aria-label": "Mails" });
+  const listHead = h("div", { class: "ol-lh" });
+  const tabRel = h("button", { type: "button", class: "ol-tab", onclick: () => setTab("relevant") }, "Relevant", h("span", { class: "n" }));
+  const tabOth = h("button", { type: "button", class: "ol-tab", onclick: () => setTab("sonstige") }, "Sonstige", h("span", { class: "n" }));
+  const tabs = h("div", { class: "ol-tabs", role: "group", "aria-label": "Relevant oder Sonstige" }, tabRel, tabOth);
+  const search = h("input", { type: "search", placeholder: "Suchen", "aria-label": "Posteingang durchsuchen", oninput: () => fill() });
+
+  const shown = () => {
+    const q = search.value.trim().toLowerCase();
+    const f = INBOX_VIEW.folder;
+    return rows.filter((r) => {
+      const m = r._m;
+      if (q) return ((m.from_name || "") + " " + (m.from_email || "") + " " + (m.subject || "") + " " + (m.preview || "")).toLowerCase().includes(q);
+      if (f) return m.category === f;
+      return INBOX_VIEW.tab === "sonstige" ? quiet.has(m.category) : !quiet.has(m.category);
+    });
+  };
+  function fill() {
+    const f = INBOX_VIEW.folder, q = search.value.trim();
+    for (const [k, r] of Object.entries(folderRows)) { r.a.classList.toggle("on", k === f); r.a.setAttribute("aria-current", k === f ? "page" : "false"); }
+    phoneFolder.value = f;
+    tabRel.classList.toggle("on", INBOX_VIEW.tab === "relevant"); tabOth.classList.toggle("on", INBOX_VIEW.tab === "sonstige");
+    tabRel.setAttribute("aria-pressed", INBOX_VIEW.tab === "relevant" ? "true" : "false"); tabOth.setAttribute("aria-pressed", INBOX_VIEW.tab === "sonstige" ? "true" : "false");
+    const label = q ? "Suchergebnisse" : f ? (d.categories.find((c) => c.key === f) || {}).label || f : "Alle Mails";
+    listHead.replaceChildren(h("h2", {}, label), !f && !q ? tabs : null);
+    const vis = shown();
+    const kids = [];
+    let last = null;
+    for (const r of vis) {
+      const g = dayGroup(r._m.at);
+      if (g !== last) { kids.push(h("li", { class: "ol-group", role: "presentation" }, g)); last = g; }
+      kids.push(r);
+    }
+    list.replaceChildren(...kids);
+    rows.forEach((r) => (r.tabIndex = -1));
+    const cur = vis.find((r) => r._m.id === INBOX_SEL) || vis[0];
+    if (cur) cur.tabIndex = 0;
+    empty.hidden = !!vis.length;
+    empty.replaceChildren(h("b", {}, total ? (q ? "Nichts gefunden" : "Hier ist nichts") : "Noch nichts sortiert"),
+      h("div", {}, total ? (q ? "Andere Wörter versuchen." : "Neue Mails erscheinen hier, sobald sie sortiert sind.") : "Neue Mails erscheinen nach dem nächsten Hintergrund-Lauf."),
+      !total && canEdit ? h("div", { style: { marginTop: "12px" } }, h("button", { class: "btn", onclick: run }, "Jetzt sortieren")) : null);
+    updateCounts();
+  }
+  const empty = h("div", { class: "empty ol-none", hidden: true });
+  function setFolder(k) { INBOX_VIEW.folder = k; history.replaceState(null, "", "#/mail/posteingang" + (k ? "?cat=" + k : "")); fill(); }
+  function setTab(t) { INBOX_VIEW.tab = t; fill(); }
+
+  const box = h("div", { class: "ol" });
+  let seq = 0;
+  const close = () => {
+    INBOX_SEL = null; seq++;
+    const was = rows.find((r) => r.getAttribute("aria-selected") === "true");
+    rows.forEach((r) => r.setAttribute("aria-selected", "false"));
+    box.classList.remove("reading"); emptyReader();
+    if (was && was.isConnected) was.focus();
+  };
+  const setUnread = (m, li, on) => { m.unread = on; li.classList.toggle("unread", on); updateCounts(); };
+  async function show(li) {
+    const m = li._m, my = ++seq;
+    const opts = { close, after: () => render(true), onUnread: async () => {
+      await act(() => api("PUT", "/api/inbox/" + m.id + "/read", { read: false })); setUnread(m, li, true); close(); boot(); } };
+    reader.replaceChildren(...readerView(m, d.categories, opts));
+    try {
+      const full = await api("GET", "/api/inbox/" + m.id);
+      if (my !== seq) return;
+      reader.replaceChildren(...readerView(full, d.categories, opts));
+      if (m.unread) { setUnread(m, li, false); if (ME.inbox_new) { ME.inbox_new = Math.max(0, ME.inbox_new - (quiet.has(m.category) ? 0 : 1)); document.querySelectorAll(".inbox-btn .count").forEach((c) => { c.textContent = ME.inbox_new; c.hidden = !ME.inbox_new; }); } }
+    } catch (e) { /* Vorschau bleibt stehen */ }
+  }
   function select(li, focus) {
     if (PHONE.matches) { location.hash = "#/mail/posteingang/" + li._m.id; return; }
     INBOX_SEL = li._m.id;
@@ -442,48 +549,30 @@ async function pageInbox() {
     box.classList.add("reading");
     if (focus) li.focus();
     li.scrollIntoView({ block: "nearest" });
-    show(li._m);
+    show(li);
   }
-  const visible = () => rows.filter((r) => !r.hidden);
-  const list = h("ul", { class: "mails", role: "listbox", "aria-label": "Mails" }, rows);
   list.addEventListener("keydown", (e) => {
-    const vis = visible(); const i = vis.indexOf(document.activeElement);
+    const vis = shown(); const i = vis.indexOf(document.activeElement);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const n = vis[Math.max(0, Math.min(vis.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
-      if (!n) return;
-      if (box.classList.contains("reading")) select(n, true);
-      else { vis.forEach((r) => (r.tabIndex = r === n ? 0 : -1)); n.focus(); }
-    } else if (e.key === "Enter" && i >= 0) { e.preventDefault(); select(vis[i], true); }
-    else if (e.key === "Escape" && box.classList.contains("reading")) { e.preventDefault(); close(); }
+      if (n) select(n, true);
+    } else if (e.key === "Enter" && i >= 0) { e.preventDefault(); select(vis[i], false); reader.focus(); }
   });
-  box.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.classList.contains("reading") && !e.defaultPrevented && e.target.tagName !== "SELECT") { e.preventDefault(); close(); } });
-  if (rows.length) rows[0].tabIndex = 0;
-  const search = h("input", { type: "search", placeholder: "Absender oder Betreff suchen", "aria-label": "Posteingang durchsuchen",
-    oninput: () => { const q = search.value.trim().toLowerCase(); rows.forEach((r) => { const m = r._m; r.hidden = !!q && !((m.from_name || "") + " " + (m.from_email || "") + " " + (m.subject || "")).toLowerCase().includes(q); }); } });
-  const chips = [["", "Alle", total], ...d.categories.filter((c) => d.counts[c.key]).map((c) => [c.key, c.label, d.counts[c.key]])];
-  const aiNote = d.ai.on && d.ai.available ? "Unklare Mails sortiert Claude Haiku." : d.ai.available ? "Haiku ist aus (Einstellungen)." : "Feste Regeln sortieren, Haiku braucht einen API-Schlüssel.";
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.classList.contains("reading") && e.target.tagName !== "SELECT") { e.preventDefault(); close(); } });
 
   box.append(
-    h("div", { class: "inbox-list" },
-      h("div", { class: "inbox-tools" }, h("label", { class: "search" }, icon("search"), search)),
-      h("nav", { class: "inbox-cats", "aria-label": "Kategorien" }, chips.map(([k, l, n]) => h("a", { href: "#/mail/posteingang" + (k ? "?cat=" + k : ""),
-        class: k === cat ? "on" : null, "aria-current": k === cat ? "page" : null }, l, h("span", { class: "n" }, n)))),
-      rows.length ? list : h("div", { class: "empty" }, h("b", {}, total ? "Hier ist nichts" : "Noch nichts sortiert"),
-        h("div", {}, total ? "Wähle oben eine andere Kategorie." : "Neue Mails erscheinen nach dem nächsten Hintergrund-Lauf."),
-        !total && canEdit ? h("div", { style: { marginTop: "12px" } }, h("button", { class: "btn", onclick: run }, "Jetzt sortieren")) : null)),
+    h("div", { class: "ol-bar" },
+      canEdit ? h("button", { class: "btn sm", onclick: run }, icon("repeat"), "Jetzt sortieren") : null,
+      h("label", { class: "search ol-search" }, icon("search"), search),
+      phoneFolder),
+    folders,
+    h("div", { class: "ol-list" }, listHead, list, empty),
     reader);
-
-  // Nach einer Aktualisierung (oder Kategorie ändern) bleibt die offene Mail offen; beim Öffnen des Posteingangs ist keine gewählt.
-  const keep = !PHONE.matches && rows.find((r) => r._m.id === INBOX_SEL);
-  if (keep) setTimeout(() => select(keep, false), 0); else INBOX_SEL = null;
-
-  return h("div", {},
-    pageHead("Posteingang", tip("Neue Mails bekommen im Hintergrund eine Kategorie. Nur in der Software: Outlook bleibt unverändert. ",
-      "Falsch einsortiert? Kategorie ändern: Die Software merkt sich den Absender. ", aiNote),
-      canEdit ? h("button", { class: "btn", onclick: run }, "Jetzt sortieren") : null),
-    !d.enabled ? h("p", { class: "small muted", style: { margin: "-12px 0 16px" } }, "Die automatische Sortierung ist aus (Einstellungen → Posteingang).") : null,
-    box);
+  fill();
+  const keep = !PHONE.matches && rows.find((r) => r._m.id === INBOX_SEL && r.isConnected);
+  if (keep) setTimeout(() => select(keep, false), 0); else { INBOX_SEL = null; emptyReader(); }
+  return box;
 }
 
 async function pageInboxMail(m) {
@@ -491,7 +580,7 @@ async function pageInboxMail(m) {
   const [full, d] = await Promise.all([api("GET", "/api/inbox/" + id), api("GET", "/api/inbox")]);
   return h("div", {},
     h("div", { class: "head" }, h("a", { href: "#/mail/posteingang", class: "btn sm ghost" }, icon("chevl"), "Posteingang")),
-    h("section", { class: "reader reader-page", "aria-label": "Mail" }, readerView(full, d.categories, { after: () => render(true) })));
+    h("section", { class: "ol-reader ol-page", "aria-label": "Mail" }, readerView(full, d.categories, { after: () => render(true) })));
 }
 
 // ------------------------------------------------------------ Freigaben

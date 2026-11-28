@@ -57,6 +57,10 @@ def init():
     c = db.connect()
     try:
         c.executescript(SCHEMA)
+        if "read_at" not in {r[1] for r in c.execute("PRAGMA table_info(mail_sort)")}:
+            # gelesen/ungelesen nur in der Software (Outlook bleibt unverändert); vorhandene Mails gelten als gelesen
+            c.execute("ALTER TABLE mail_sort ADD COLUMN read_at INTEGER")
+            c.execute("UPDATE mail_sort SET read_at=created")
         for k, v in (("sort_enabled", "1"), ("sort_ai", "0"), ("sort_every_minutes", "5"), ("last_sort_run", "0")):
             c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (k, v))
     finally:
@@ -258,7 +262,9 @@ def listing(user, category=None, mailbox=None, limit=300):
         boxes = mailboxes(providers.get()) if (auth.is_admin(user) or user["role"] == "dev") else []
         if boxes:                      # persönliches Outlook zum Testen: Admin und Dev sehen das angemeldete Konto
             mb = boxes[0]
-    counts = {r["category"]: r["n"] for r in db.q("SELECT category, COUNT(*) AS n FROM mail_sort WHERE mailbox=? GROUP BY category", (mb,))}
+    rows = db.q("SELECT category, COUNT(*) AS n, SUM(read_at IS NULL) AS u FROM mail_sort WHERE mailbox=? GROUP BY category", (mb,))
+    counts = {r["category"]: r["n"] for r in rows}
+    unread = {r["category"]: r["u"] or 0 for r in rows}
     sql, args = "SELECT * FROM mail_sort WHERE mailbox=?", [mb]
     if category:
         sql += " AND category=?"
@@ -267,7 +273,7 @@ def listing(user, category=None, mailbox=None, limit=300):
     for it in items:
         it["label"] = LABEL.get(it["category"], it["category"])
     from . import assistant
-    return {"mailbox": mb, "items": items, "counts": counts, "categories": [{"key": k, "label": l, "hint": d} for k, l, d in CATEGORIES],
+    return {"mailbox": mb, "items": items, "counts": counts, "unread": unread, "quiet": list(QUIET), "categories": [{"key": k, "label": l, "hint": d} for k, l, d in CATEGORIES],
             "ai": {"on": db.setting("sort_ai") == "1", "available": assistant.available()[0], "model": SORT_MODEL},
             "enabled": db.setting("sort_enabled") == "1", "last": int(db.setting("sort_last:" + mb) or 0)}
 
@@ -276,14 +282,14 @@ QUIET = ("newsletter", "benachrichtigung", "automatisch")
 
 
 def new_count(user, hours=24):
-    """Neue wichtige Mails (ohne Newsletter, Benachrichtigungen, Abwesend) für den Knopf oben rechts."""
+    """Ungelesene wichtige Mails der letzten 24 Stunden (ohne Newsletter, Benachrichtigungen, Abwesend) für den Knopf oben rechts."""
     from . import auth
     mb = (user.get("mailbox") or "").lower()
     boxes = [mb]
     if auth.is_admin(user) or user["role"] == "dev":
         boxes += mailboxes(providers.get()) if not db.one("SELECT 1 FROM mail_sort WHERE mailbox=? LIMIT 1", (mb,)) else []
     since = db.now() - hours * 3600
-    return db.one("SELECT COUNT(*) AS n FROM mail_sort WHERE mailbox IN (%s) AND at>=? AND category NOT IN (?,?,?)"
+    return db.one("SELECT COUNT(*) AS n FROM mail_sort WHERE mailbox IN (%s) AND at>=? AND read_at IS NULL AND category NOT IN (?,?,?)"
                   % ",".join("?" * len(boxes)), tuple(boxes) + (since,) + QUIET)["n"]
 
 
@@ -303,6 +309,16 @@ def detail(user, sid):
     except providers.ProviderError as e:
         row["error"] = "Volltext gerade nicht lesbar: %s" % e
     return row
+
+
+def mark_read(user, sid, read=True):
+    """Gelesen/ungelesen setzen. Nur in der Software, Outlook bleibt unverändert."""
+    row = db.one("SELECT id, mailbox FROM mail_sort WHERE id=?", (sid,))
+    if not row:
+        raise LookupError("Mail nicht gefunden.")
+    own_mailbox(user, row["mailbox"])
+    db.x("UPDATE mail_sort SET read_at=? WHERE id=?", (db.now() if read else None, sid))
+    return {"id": sid, "read": bool(read)}
 
 
 def recategorize(user, sid, category, remember=True):

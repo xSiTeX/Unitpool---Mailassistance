@@ -108,6 +108,14 @@ class SortingTests(Base):
         other, _ = auth.create_member("Andere", "andere@unitpool.de", "staff", self.admin, mailbox="andere@unitpool.de")
         with self.assertRaises(PermissionError):
             sorting.detail(other, row["id"])
+        # gelesen/ungelesen nur in der Software
+        self.assertEqual(sorting.listing(self.user)["unread"].get("kunde", 0) + sorting.listing(self.user)["unread"].get("sonstiges", 0), 1)
+        sorting.mark_read(self.user, row["id"], True)
+        self.assertEqual(sorting.new_count(self.user), 0)
+        sorting.mark_read(self.user, row["id"], False)
+        self.assertEqual(sorting.new_count(self.user), 1)
+        with self.assertRaises(PermissionError):
+            sorting.mark_read(other, row["id"], True)
 
     def test_haiku_off_without_switch(self):
         db.set_setting("sort_ai", "0")

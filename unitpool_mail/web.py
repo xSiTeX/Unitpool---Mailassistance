@@ -564,7 +564,10 @@ def inbox_get(h, user, b, q):
 @route("GET", r"/api/inbox/(\d+)", "viewer")
 def inbox_detail(h, user, b, q, sid):
     try:
-        return sorting.detail(user, int(sid))
+        d = sorting.detail(user, int(sid))
+        if not d.get("read_at"):
+            sorting.mark_read(user, int(sid), True)       # Öffnen heißt gelesen (wie in Outlook)
+        return d
     except PermissionError as e:
         raise ApiError(str(e), 403)
     except LookupError as e:
@@ -579,6 +582,16 @@ def inbox_move(h, user, b, q, sid):
         raise ApiError(str(e), 403)
     except (ValueError, LookupError) as e:
         raise ApiError(str(e))
+
+
+@route("PUT", r"/api/inbox/(\d+)/read", "viewer")
+def inbox_read(h, user, b, q, sid):
+    try:
+        return sorting.mark_read(user, int(sid), b.get("read", True) is not False)
+    except PermissionError as e:
+        raise ApiError(str(e), 403)
+    except LookupError as e:
+        raise ApiError(str(e), 404)
 
 
 @route("POST", "/api/inbox/run", "viewer")

@@ -61,7 +61,7 @@ NARROW.addEventListener("change", () => { if (ME && ME.user) render(true); });
 
 function sidebar(active, app) {
   const st = navState();
-  const mini = !!st.collapsed || NARROW.matches;
+  const mini = !!st.collapsed || NARROW.matches || active === "#/mail/posteingang";   // Posteingang: schmale Leiste wie in Outlook
   const groups = APPS.filter((a) => !a.hidden && (!a.perm || perm(a.perm))).map((a) => {
     const subs = (SUBNAV[a.id] || []).filter((n) => n[2] === "viewer" || perm(n[2]));
     const open = subs.length > 0 && (st.open && a.id in st.open ? !!st.open[a.id] : a.id === app);
@@ -79,7 +79,7 @@ function sidebar(active, app) {
         h("a", { href: a.href, class: "nav-link", "data-tip": mini ? a.label : null, "aria-label": mini ? a.label : null, "aria-current": a.id === app && !subs.length ? "page" : null },
           icon(a.icon), h("span", { class: "nav-lbl" }, a.label), appCount(a.id)), tog), list);
   });
-  const toggle = NARROW.matches ? null : iconBtn("panel", mini ? "Seitenleiste ausklappen" : "Seitenleiste einklappen",
+  const toggle = NARROW.matches || active === "#/mail/posteingang" ? null : iconBtn("panel", mini ? "Seitenleiste ausklappen" : "Seitenleiste einklappen",
     () => { const s = navState(); s.collapsed = !mini; saveNav(s); render(true); }, "sm side-toggle" + (mini ? "" : " tip-left"));
   return h("aside", { class: "side" + (mini ? " mini" : "") },
     h("div", { class: "side-h" },
@@ -161,6 +161,7 @@ function crumbs(active, app) {
     h("a", { href: a.href }, a.label), sub && sub[0] !== a.href ? [h("span", { class: "sep", "aria-hidden": "true" }, "/"), h("span", { "aria-current": "page" }, sub[1])] : null);
 }
 
+const hash0 = () => location.hash.split("?")[0];
 function shell(content, active, app) {
   const tabs = h("nav", { class: "tabsbar", "aria-label": "Bereiche" }, APPS.filter((a) => !a.hidden && (!a.perm || perm(a.perm))).map((a) =>
     h("a", { href: a.href, class: "tab" + (a.id === app ? " on" : ""), "data-app": a.id, "aria-current": a.id === app ? "page" : null },
@@ -184,7 +185,7 @@ function shell(content, active, app) {
       h("span", { class: "only-phone" }, accountButton("phone"))));
   const banners = [];
   if (ME.kill_switch) banners.push(h("div", { class: "banner bad", role: "alert" }, icon("stop"), "Not-Aus ist aktiv: Keine Routine läuft, keine Mail wird verschickt."));
-  return h("div", { class: "env layout" + (app === "chat" ? " is-chat" : "") }, sidebar(active, app),
+  return h("div", { class: "env layout" + (app === "chat" ? " is-chat" : "") + (active === "#/mail/posteingang" && hash0() === "#/mail/posteingang" ? " is-full" : "") }, sidebar(active, app),
     h("div", { class: "content" }, top, sub, banners,
       h("main", { class: "main" }, h("div", { class: "page" + (app === "cal" || app === "db" || active === "#/mail/posteingang" ? " wide" : "") }, content))), tabs);
 }
