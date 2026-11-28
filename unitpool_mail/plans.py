@@ -23,8 +23,9 @@ from . import compose, db, mailtext, providers, recruit
 
 UNITS = {"sekunden": 1, "minuten": 60, "stunden": 3600, "tage": 86400}
 WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
-WHEN_KINDS = ("zeitplan", "intervall", "einmalig")
-WHO_KINDS = ("adressen", "postfach", "recruiting")
+WHEN_KINDS = ("zeitplan", "intervall", "einmalig", "ereignis")
+WHO_KINDS = ("adressen", "postfach", "recruiting", "posteingang")
+EVENT_CHECK = 900          # Ereignis-Routinen: sofort beim Ereignis, sonst alle 15 Minuten geprüft (spätere Stufen)
 OPEN = ("pending", "approved", "claude")
 DONE = ("sent", "draft", "pending", "approved", "discarded", "claude")   # Stufe gilt als erledigt
 TAKEN = ("sent", "draft", "pending", "approved", "claude")              # Verlauf ist schon von einer Routine bedient
@@ -79,7 +80,7 @@ def normalize(plan):
     w = plan.get("wann") or {}
     kind = w.get("art") or "zeitplan"
     if kind not in WHEN_KINDS:
-        raise PlanError("Wann: zeitplan, intervall oder einmalig.")
+        raise PlanError("Wann: zeitplan, intervall, einmalig oder ereignis.")
     when = {"art": kind}
     if kind == "zeitplan":
         days = sorted({WD.index(d) if d in WD else int(d) for d in (w.get("tage") or []) if str(d) in WD or str(d).isdigit()})
@@ -100,13 +101,13 @@ def normalize(plan):
         if secs < min_interval():
             raise PlanError("Kürzester erlaubter Abstand ist %d Sekunden (Einstellung des Admins)." % min_interval())
         when.update(alle=every, einheit=unit)
-    else:
+    elif kind == "einmalig":
         when["am"] = _ts(w.get("am"), "Zeitpunkt")
 
     v = plan.get("wen") or {}
     wk = v.get("art") or "postfach"
     if wk not in WHO_KINDS:
-        raise PlanError("An wen: adressen, postfach oder recruiting.")
+        raise PlanError("An wen: adressen, postfach, recruiting oder posteingang.")
     who = {"art": wk}
     if wk == "adressen":
         addrs = [a for a in _list(v.get("adressen")) if "@" in a]
@@ -129,6 +130,11 @@ def normalize(plan):
                    entwurf_da_ueberspringen=v.get("entwurf_da_ueberspringen") is not False,
                    einmal_pro_verlauf=bool(v.get("einmal_pro_verlauf")),
                    zaehlen={"stichworte": zw[:40], "max": _int(z.get("max"), "Höchstens so viele", 1, 50, 2)} if zw else None)
+    elif wk == "posteingang":
+        from . import sorting
+        cats = [c for c in _list(v.get("kategorien") or v.get("kategorie")) if c in sorting.KEYS] or ["bewerbung"]
+        who.update(kategorien=cats, max_alter_tage=_int(v.get("max_alter_tage"), "Ältere ignorieren ab", 1, 60, 14),
+                   nur_ohne_antwort=v.get("nur_ohne_antwort") is not False)
     else:
         phase = v.get("phase") or "vorgestellt"
         if phase not in recruit.STAGE_LABEL:
@@ -142,6 +148,8 @@ def normalize(plan):
         who.update(phase=phase, auftrag_id=int(job) if job not in (None, "", 0) else None,
                    seit_tagen=_int(v.get("seit_tagen"), "Seit Tagen", 0, 3650, 0), empfaenger=emp)
 
+    if kind == "ereignis" and wk not in ("recruiting", "posteingang"):
+        raise PlanError("Ein Ereignis löst nur aus: neue Phase (an wen: recruiting) oder neue Mail (an wen: posteingang).")
     stages = []
     for i, s in enumerate(plan.get("stufen") or []):
         label = "Stufe %d" % (i + 1)
@@ -210,6 +218,8 @@ def first_run(plan, now=None):
         return int(now)                       # erste Mail beim nächsten Takt nach der Freigabe
     if w["art"] == "einmalig":
         return max(int(now), w["am"])
+    if w["art"] == "ereignis":
+        return int(now)
     return _schedule_next(w, now)
 
 
@@ -219,10 +229,14 @@ def next_after(plan, after):
         return int(after + w["alle"] * UNITS[w["einheit"]])
     if w["art"] == "einmalig":
         return None
+    if w["art"] == "ereignis":
+        return int(after + EVENT_CHECK)
     return _schedule_next(w, after)
 
 
 def when_text(w):
+    if w["art"] == "ereignis":
+        return "sofort beim Ereignis"
     if w["art"] == "intervall":
         unit = {"sekunden": "Sekunden", "minuten": "Minuten", "stunden": "Stunden", "tage": "Tage"}[w["einheit"]]
         return "alle %d %s" % (w["alle"], unit) if w["alle"] != 1 else "jede%s %s" % ("n" if w["einheit"] == "tage" else "", unit[:-1] if w["einheit"] != "tage" else "Tag")
@@ -272,6 +286,9 @@ def describe(plan, routine=None):
         if v.get("text_nicht"):
             extra.append("nicht wenn „%s“%s" % (v["text_nicht"][0], " u. a." if len(v["text_nicht"]) > 1 else ""))
         who = "Empfänger gesendeter Mails der letzten %d Tage%s%s" % (v["max_alter_tage"], cond[0], " (" + "; ".join(extra) + ")" if extra else "")
+    elif v["art"] == "posteingang":
+        from . import sorting
+        who = "Absender neuer Mails in %s" % ", ".join("„%s“" % sorting.LABEL.get(c, c) for c in v["kategorien"])
     else:
         job = db.one("SELECT title FROM rc_jobs WHERE id=?", (v["auftrag_id"],)) if v.get("auftrag_id") else None
         who = "%s in Phase „%s“%s%s" % ("Kandidaten" if v["empfaenger"] == "kandidat" else "Ansprechpartner beim Kunden für Kandidaten",
@@ -297,6 +314,8 @@ def describe(plan, routine=None):
         stops.append("nach %d solchen Mails im Verlauf (dann „Bitte selbst prüfen“)" % v["zaehlen"]["max"])
     if v["art"] == "recruiting":
         stops.append("für jeden, dessen Phase sich ändert")
+    if v["art"] == "posteingang" and v["nur_ohne_antwort"]:
+        stops.append("sobald du selbst geantwortet hast")
     if stops:
         text += " Stopp " + ", ".join(stops) + "."
     if routine and plan["aktion"] == "mail":
@@ -326,6 +345,25 @@ def targets(routine, provider=None, now=None):
                 skipped.append({"to": a, "subject": "", "reason": "Kontakt will keine Mails"})
                 continue
             out.append({"key": "adr:" + a, "to": [("", a)], "ref": ref, "subject": routine["name"], "message_id": "", "fields": {}})
+        return out, skipped
+    if v["art"] == "posteingang":
+        from . import postfach
+        since = int(plan.get("approved_at") or now - v["max_alter_tage"] * 86400)    # nach der Freigabe nur neue Mails
+        since = max(since, int(now - v["max_alter_tage"] * 86400))
+        rows = db.q("SELECT * FROM mail_sort WHERE mailbox=? AND category IN (%s) AND at>=? ORDER BY at" % ",".join("?" * len(v["kategorien"])),
+                    [routine["mailbox"]] + v["kategorien"] + [since])
+        for r in rows:
+            e = (r["from_email"] or "").lower()
+            if not e:
+                continue
+            if e in blocked:
+                skipped.append({"to": e, "subject": r["subject"] or "", "reason": "Kontakt will keine Mails"})
+                continue
+            if v["nur_ohne_antwort"] and postfach.replied_since(r, r["at"] or 0):
+                skipped.append({"to": e, "subject": r["subject"] or "", "reason": "schon beantwortet"})
+                continue
+            out.append({"key": r["conversation_id"] or "in:%d" % r["id"], "to": [(r["from_name"] or "", e)], "ref": r["at"],
+                        "subject": r["subject"] or "", "message_id": r["message_id"], "fields": {}})
         return out, skipped
     if v["art"] == "recruiting":
         sql = ("SELECT p.id, p.stage, p.updated, p.job_id, c.first_name, c.last_name, c.email, c.status AS cstatus, c.position AS cpos, "
@@ -672,12 +710,40 @@ def _notify_review(routine, review):
                      "\n".join(lines), "#/mail/routinen/%d" % routine["id"])
 
 
+def fire(event, **info):
+    """Ereignis aus der Software (neue Phase, neue Mail): passende aktive Routinen mit Auslöser „ereignis“ sofort laufen lassen.
+    Fehler hier dürfen die eigentliche Aktion (Phase setzen, Sortieren) nie stören."""
+    from . import engine
+    if db.setting("kill_switch") == "1":
+        return []
+    want = {"phase": "recruiting", "mail": "posteingang"}.get(event)
+    done = []
+    for r in db.q("SELECT id, params, mailbox FROM routines WHERE status='active' AND kind='plan'"):
+        try:
+            p = json.loads(r["params"] or "{}")
+            if p.get("wann", {}).get("art") != "ereignis" or p.get("wen", {}).get("art") != want:
+                continue
+            if event == "phase" and info.get("stage") and p["wen"].get("phase") != info["stage"]:
+                continue
+            if event == "mail" and info.get("mailbox") and r["mailbox"] != info["mailbox"]:
+                continue
+            done.append(engine.run_routine(r["id"], "Ereignis"))
+        except Exception as e:      # noqa: BLE001 – läuft im Hintergrund, Fehler kommen ins Protokoll
+            db.audit(None, "Ereignis-Routine fehlgeschlagen", "#%s: %s" % (r["id"], e))
+    return done
+
+
+def _readable(text):
+    from . import sorting
+    return sorting.readable(text)      # ohne lange Tracking-Links und Füllzeichen: spart Claude Nutzungslimit
+
+
 # ---------------------------------------------------------------- Texte von Claude
 def claude_open(user):
     """Offene Claude-Aufgaben, die der Nutzer bearbeiten darf, mit Verlauf als Kontext."""
     from . import engine
-    rows = db.q("SELECT o.*, r.name AS routine, r.created_by FROM outbox o JOIN routines r ON r.id=o.routine_id "
-                "WHERE o.status='claude' ORDER BY o.id LIMIT 30")
+    rows = db.q("SELECT o.*, COALESCE(r.name, 'Antwort aus dem Posteingang') AS routine, r.created_by FROM outbox o "
+                "LEFT JOIN routines r ON r.id=o.routine_id WHERE o.status='claude' ORDER BY o.id LIMIT 30")
     out = []
     p = providers.get()
     for o in rows:
@@ -686,9 +752,9 @@ def claude_open(user):
         ctx = []
         if o["message_id"]:
             try:
-                for m in p.thread(o["mailbox"], o["conversation_id"])[-5:]:
+                for m in p.thread(o["mailbox"], o["conversation_id"])[-4:]:      # kurz halten: schont das Nutzungslimit von Claude
                     ctx.append({"von": m["from_email"], "am": time.strftime("%d.%m.%Y %H:%M", time.localtime(m["at"])),
-                                "betreff": m["subject"], "text": mailtext.own_part(m.get("text") or "")[:1500]})
+                                "betreff": m["subject"], "text": mailtext.own_part(_readable(m.get("text") or ""))[:1200]})
             except providers.ProviderError as e:
                 ctx.append({"fehler": str(e)})
         meta = json.loads(o["fixes"] or "{}") if (o["fixes"] or "").startswith("{") else {}
@@ -709,8 +775,8 @@ def claude_write(user, oid, text, subject=None):
     text = (text or "").strip()
     if len(text) < 10:
         raise compose.TemplateError("Text fehlt.")
-    routine = engine.get_routine(o["routine_id"])
     meta = json.loads(o["fixes"] or "{}") if (o["fixes"] or "").startswith("{") else {}
+    routine = engine.get_routine(o["routine_id"]) if o["routine_id"] else {"mailbox": o["mailbox"], "mode": meta.get("mode") or "draft"}
     target = {"to": [tuple(x) for x in json.loads(o["to_json"] or "[]")], "subject": meta.get("subject") or o["subject"],
               "ref": meta.get("ref") or o["created"], "message_id": o["message_id"], "fields": meta.get("fields") or {}, "du": meta.get("du")}
     mail = build(routine, target, {}, meta.get("stufe") or 1, db.settings(), text=text)
@@ -728,7 +794,8 @@ def claude_write(user, oid, text, subject=None):
 def claude_skip(user, oid, reason):
     """Claude hält eine Mail hier für falsch (z. B. Sache schon geklärt): verwerfen, Grund kommt unter „Bitte selbst prüfen“."""
     from . import engine
-    o = db.one("SELECT o.*, r.created_by, r.name AS routine FROM outbox o JOIN routines r ON r.id=o.routine_id WHERE o.id=?", (oid,))
+    o = db.one("SELECT o.*, COALESCE(r.created_by, o.owner_id) AS created_by, COALESCE(r.name, 'Antwort aus dem Posteingang') AS routine "
+               "FROM outbox o LEFT JOIN routines r ON r.id=o.routine_id WHERE o.id=?", (oid,))
     if not o or o["status"] != "claude":
         raise compose.TemplateError("Diese Aufgabe gibt es nicht oder sie ist schon erledigt.")
     if not engine.may_decide(o, user):
@@ -736,7 +803,7 @@ def claude_skip(user, oid, reason):
     reason = (reason or "").strip()[:500] or "ohne Grund"
     db.x("UPDATE outbox SET status='discarded', decided_by=?, decided_at=?, error=? WHERE id=?",
          (user["id"], db.now(), "Claude: " + reason, oid))
-    _notify_review({"id": o["routine_id"], "name": o["routine"], "created_by": o["created_by"]},
+    _notify_review({"id": o["routine_id"] or -1, "name": o["routine"], "created_by": o["created_by"]},
                    [{"to": o["to_label"], "subject": o["subject"], "reason": "Claude hat keinen Entwurf angelegt: " + reason}])
     db.audit(user, "Claude-Aufgabe übersprungen", "%s – %s" % (o["to_label"], reason))
     return {"status": "discarded"}

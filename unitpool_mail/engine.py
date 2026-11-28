@@ -576,6 +576,8 @@ def outbox_item(oid):
 def may_decide(o, user):
     if user is None or auth.is_admin(user):
         return True
+    if o.get("routine_id") is None:            # Antwort aus dem Posteingang: gehört dem, der sie angelegt hat
+        return bool(o.get("owner_id")) and o.get("owner_id") == user["id"] and user["role"] in ("staff", "admin", "dev")
     if user["role"] != "staff":
         return False
     r = db.one("SELECT created_by FROM routines WHERE id=?", (o["routine_id"],))
@@ -742,7 +744,8 @@ class Scheduler(threading.Thread):
     def tick(self, now=None):
         now = now or db.now()
         from . import calendar_, sorting   # Erinnerungen und Sortierung laufen auch bei Not-Aus (der stoppt nur Mails)
-        for job in (daily_backup, daily_digest, calendar_.due_reminders, sorting.tick):
+        from . import postfach
+        for job in (daily_backup, daily_digest, calendar_.due_reminders, sorting.tick, postfach.due_followups, postfach.morning):
             try:
                 job(now)
             except Exception as e:   # Nebenaufgaben dürfen den Zeitplan nie anhalten

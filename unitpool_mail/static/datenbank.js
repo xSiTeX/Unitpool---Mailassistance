@@ -186,7 +186,11 @@ async function pageCandidate(m) {
           c.skills ? [h("h3", { style: { marginTop: "16px" } }, "Skills"), skillChips(c.skills)] : null,
           c.notes ? [h("h3", { style: { marginTop: "16px" } }, "Notizen"), h("p", { class: "prewrap" }, c.notes)] : null),
         h("div", { class: "card flush" }, h("h2", {}, "Aufträge und Phase"), pipe),
-        h("div", { class: "card flush" }, h("h2", {}, "Dokumente"), filesBlock("kandidat", c.id, c.files))),
+        h("div", { class: "card flush" }, h("h2", {}, "Dokumente"), filesBlock("kandidat", c.id, c.files)),
+        perm("mail") ? h("div", { class: "card flush" }, h("h2", {}, "Mails", tip("Mails von dieser Adresse oder mit dem Kandidaten verknüpft. Klick öffnet die Mail im Posteingang.")),
+          (c.mails || []).length ? h("ul", { class: "list" }, c.mails.map((x) => h("li", {},
+            h("div", { class: "grow" }, h("a", { href: "#/mail/posteingang?mail=" + x.id, class: "title" + (x.unread ? " strong" : ""), dir: "auto" }, x.subject || "(ohne Betreff)"),
+              h("div", { class: "sub" }, x.from, " · ", fmtDT(x.at)))))) : h("div", { class: "empty" }, "Noch keine Mails von diesem Kandidaten.")) : null),
       h("div", { class: "card" }, h("h2", {}, "Verlauf"), activityBlock("kandidat", c.id, c.activities))));
 }
 

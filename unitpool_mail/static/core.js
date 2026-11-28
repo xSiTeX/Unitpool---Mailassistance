@@ -63,6 +63,8 @@ const ICONS = {
   panel: "M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9 4v16",
   chevd: "m6 9 6 6 6-6",
   chevud: "m7 15 5 5 5-5M7 9l5-5 5 5",
+  flag: "M5 21V4M5 4h11l-2 4 2 4H5",
+  reply: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v5",
   briefcase: "M4 7h16v12H4zM9 7V5h6v2M4 12h16",
   receipt: "M6 2h12v20l-3-2-3 2-3-2-3 2zM9 7h6M9 11h6M9 15h4",
   megaphone: "M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1zM15 9a3 3 0 0 1 0 6M18 6a7 7 0 0 1 0 12",

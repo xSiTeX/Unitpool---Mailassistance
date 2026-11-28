@@ -231,6 +231,9 @@ def sort_mailbox(mailbox, p=None, now=None, use_ai=None):
               preview(m.get("text") or ""), m["at"], cat, src, why, now))
     if msgs:
         db.set_setting(key, str(max(m["at"] for m in msgs)))
+    if msgs:
+        from . import plans
+        plans.fire("mail", mailbox=mailbox)       # Routinen mit Auslöser „neue Mail“ sofort prüfen
     return {"mailbox": mailbox, "new": len(msgs), "haiku": ai_used}
 
 
@@ -265,11 +268,13 @@ def listing(user, category=None, mailbox=None, limit=300):
     rows = db.q("SELECT category, COUNT(*) AS n, SUM(read_at IS NULL) AS u FROM mail_sort WHERE mailbox=? GROUP BY category", (mb,))
     counts = {r["category"]: r["n"] for r in rows}
     unread = {r["category"]: r["u"] or 0 for r in rows}
-    sql, args = "SELECT * FROM mail_sort WHERE mailbox=?", [mb]
+    sql = ("SELECT s.*, (SELECT MIN(f.due) FROM mail_followups f WHERE f.sort_id=s.id AND f.user_id=? AND f.done_at IS NULL) AS follow_due, "
+           "u.name AS assigned_name FROM mail_sort s LEFT JOIN users u ON u.id=s.assigned_to WHERE (s.mailbox=? OR s.assigned_to=?)")
+    args = [user["id"], mb, user["id"]]
     if category:
-        sql += " AND category=?"
+        sql += " AND s.category=?"
         args.append(category)
-    items = db.q(sql + " ORDER BY at DESC LIMIT ?", args + [limit])
+    items = db.q(sql + " ORDER BY s.at DESC LIMIT ?", args + [limit])
     for it in items:
         it["label"] = LABEL.get(it["category"], it["category"])
     from . import assistant
@@ -298,7 +303,8 @@ def detail(user, sid):
     row = db.one("SELECT * FROM mail_sort WHERE id=?", (sid,))
     if not row:
         raise LookupError("Mail nicht gefunden.")
-    own_mailbox(user, row["mailbox"])
+    if row.get("assigned_to") != user["id"]:
+        own_mailbox(user, row["mailbox"])
     row["label"] = LABEL.get(row["category"], row["category"])
     row["text"], row["to"], row["error"] = row["preview"] or "", [], None
     p = providers.get()
@@ -313,10 +319,11 @@ def detail(user, sid):
 
 def mark_read(user, sid, read=True):
     """Gelesen/ungelesen setzen. Nur in der Software, Outlook bleibt unverändert."""
-    row = db.one("SELECT id, mailbox FROM mail_sort WHERE id=?", (sid,))
+    row = db.one("SELECT id, mailbox, assigned_to FROM mail_sort WHERE id=?", (sid,))
     if not row:
         raise LookupError("Mail nicht gefunden.")
-    own_mailbox(user, row["mailbox"])
+    if row.get("assigned_to") != user["id"]:
+        own_mailbox(user, row["mailbox"])
     db.x("UPDATE mail_sort SET read_at=? WHERE id=?", (db.now() if read else None, sid))
     return {"id": sid, "read": bool(read)}
 

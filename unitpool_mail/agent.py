@@ -8,7 +8,7 @@ import re
 import time
 from datetime import datetime
 
-from . import assistant, auth, calendar_, chat, compose, db, engine, plans, recruit, smart
+from . import assistant, auth, calendar_, chat, compose, db, engine, plans, postfach, recruit, smart, sorting
 
 S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
 NAMES = {"type": "array", "items": {"type": "string"}, "description": "Vor- oder ganze Namen aus der Team-Liste"}
@@ -81,14 +81,16 @@ TOOLS = [
          "name": dict(S, description="kurzer Name"),
          "routine_id": dict(I, description="nur zum Ändern einer bestehenden Routine"),
          "wann": {"type": "object", "description": "Auslöser", "properties": {
-             "art": {"type": "string", "enum": ["zeitplan", "intervall", "einmalig"]},
+             "art": {"type": "string", "enum": ["zeitplan", "intervall", "einmalig", "ereignis"],
+                     "description": "ereignis = sofort, wenn ein Kandidat in die Phase kommt (wen recruiting) oder eine neue Mail eingeht (wen posteingang)"},
              "tage": {"type": "array", "items": {"type": "string", "enum": ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]}, "description": "zeitplan; leer = täglich"},
              "uhrzeit": dict(S, description="zeitplan: HH:MM"),
              "alle": dict(I, description="intervall: Abstand"), "einheit": {"type": "string", "enum": ["sekunden", "minuten", "stunden", "tage"]},
              "am": dict(S, description="einmalig: JJJJ-MM-TT HH:MM")}, "required": ["art"]},
          "wen": {"type": "object", "description": "Empfänger", "properties": {
-             "art": {"type": "string", "enum": ["adressen", "postfach", "recruiting"],
-                     "description": "adressen = feste Adressen; postfach = Empfänger gesendeter Mails; recruiting = Kandidaten oder Ansprechpartner in einer Pipeline-Phase"},
+             "art": {"type": "string", "enum": ["adressen", "postfach", "recruiting", "posteingang"],
+                     "description": "adressen = feste Adressen; postfach = Empfänger gesendeter Mails; recruiting = Kandidaten oder Ansprechpartner in einer Pipeline-Phase; posteingang = Absender neuer Mails einer Kategorie (Antwort im Verlauf)"},
+             "kategorien": {"type": "array", "items": S, "description": "posteingang: z. B. bewerbung, kunde, kandidat, termin"},
              "adressen": {"type": "array", "items": S},
              "max_alter_tage": dict(I, description="postfach: nur Mails der letzten N Tage, Standard 60"),
              "nur_ohne_antwort": dict(B, description="postfach: Stopp, sobald jemand im Verlauf antwortet (Standard true). false z. B. wenn ein „Danke“ des Kandidaten den Zwischenstand nicht verhindern soll"),
@@ -132,13 +134,32 @@ TOOLS = [
                       "required": ["aufgabe_id", "text"]}},
     {"name": "claude_aufgabe_ueberspringen", "description": "Keine Mail für diese Aufgabe, z. B. weil die Sache im Verlauf schon geklärt ist. Der Grund geht als „Bitte selbst prüfen“ an den Nutzer.",
      "input_schema": {"type": "object", "properties": {"aufgabe_id": I, "grund": S}, "required": ["aufgabe_id", "grund"]}},
+    {"name": "mein_tag", "description": "Alles, was heute für den Nutzer ansteht, in einem Aufruf: Freigaben, Claude-Aufgaben, Termine, "
+     "fällige Nachverfolgungen, zugewiesene und ungelesene wichtige Mails, Kandidaten ohne Update. Zuerst aufrufen.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "posteingang", "description": "Mails im Posteingang, kurz (eine Zeile je Mail mit #ID).",
+     "input_schema": {"type": "object", "properties": {
+         "ordner": dict(S, description="Kategorie (bewerbung, kandidat, kunde, termin, rechnung, intern, sonstiges, benachrichtigung, newsletter), zugewiesen oder nachverfolgt"),
+         "ungelesen": B, "suche": S, "anzahl": dict(I, description="Standard 20")}}},
+    {"name": "mail_lesen", "description": "Eine Mail ohne zitierte alte Nachrichten, dazu Kurzverlauf, Notizen, Datenbank-Bezug. Markiert sie als gelesen.",
+     "input_schema": {"type": "object", "properties": {"mail_id": I}, "required": ["mail_id"]}},
+    {"name": "mail_aktion", "description": "Alles an einer Mail. antworten: text = nur Hauptteil (Anrede, Gruß, Signatur, DIN 5008 setzt die Software), "
+     "landet als Entwurf in Outlook (ziel entwurf) oder unter Freigaben; nie gesendet. Weitere: kategorie, zuweisen (person), notiz (text), "
+     "nachfassen (am), nicht_nachfassen, gelesen, ungelesen, kandidat_anlegen, verknuepfen (kandidat_id/auftrag_id/kunde_id).",
+     "input_schema": {"type": "object", "properties": {
+         "mail_id": I, "aktion": {"type": "string", "enum": ["antworten", "kategorie", "zuweisen", "notiz", "nachfassen", "nicht_nachfassen",
+                                                             "gelesen", "ungelesen", "kandidat_anlegen", "verknuepfen"]},
+         "text": S, "ziel": {"type": "string", "enum": ["entwurf", "freigabe"]}, "kategorie": S, "person": S,
+         "am": dict(S, description="JJJJ-MM-TT oder JJJJ-MM-TT HH:MM"), "kandidat_id": I, "auftrag_id": I, "kunde_id": I},
+         "required": ["mail_id", "aktion"]}},
     {"name": "vorlagen_anzeigen", "description": "Alle Mail-Vorlagen mit Betreff und Textanfang, dazu die erlaubten Platzhalter.",
      "input_schema": {"type": "object", "properties": {}}},
     {"name": "routinen_anzeigen", "description": "Alle Mail-Routinen mit Status (nicht freigegeben, aktiv, pausiert) und Beschreibung.",
      "input_schema": {"type": "object", "properties": {}}},
 ]
 READ_ONLY = {"team", "kalender_anzeigen", "termin_aus_satz", "freie_zeit_finden", "mail_lagebild", "kandidaten_suchen",
-             "kandidat_anzeigen", "auftraege_anzeigen", "passende_kandidaten", "routinen_anzeigen", "vorlagen_anzeigen", "claude_aufgaben"}
+             "kandidat_anzeigen", "auftraege_anzeigen", "passende_kandidaten", "routinen_anzeigen", "vorlagen_anzeigen", "claude_aufgaben",
+             "mein_tag", "posteingang", "mail_lesen"}
 WORK_START, WORK_END = 8, 18   # Zusagen durch Claude nur Mo-Fr in dieser Zeit
 
 
@@ -202,7 +223,8 @@ TOOL_PERM = {"kalender_anzeigen": "kalender", "termin_aus_satz": "kalender", "fr
              "auftraege_anzeigen": "datenbank", "passende_kandidaten": "datenbank", "kandidat_anlegen": "datenbank.bearbeiten",
              "kandidat_phase_setzen": "datenbank.bearbeiten", "recruiting_notiz": "datenbank.bearbeiten",
              "routine_bauen": "mail.bearbeiten", "routinen_anzeigen": "mail", "vorlagen_anzeigen": "mail",
-             "claude_aufgaben": "mail.bearbeiten", "claude_entwurf": "mail.bearbeiten", "claude_aufgabe_ueberspringen": "mail.bearbeiten"}
+             "claude_aufgaben": "mail.bearbeiten", "claude_entwurf": "mail.bearbeiten", "claude_aufgabe_ueberspringen": "mail.bearbeiten",
+             "posteingang": "mail", "mail_lesen": "mail", "mail_aktion": "mail.bearbeiten"}
 
 
 def run(user, name, args):
@@ -214,7 +236,7 @@ def run(user, name, args):
     try:
         return _run(user, name, args)
     except (ToolError, calendar_.CalendarError, chat.ChatError, recruit.RecruitError, engine.RoutineError,
-            compose.TemplateError, assistant.AssistantError) as e:
+            compose.TemplateError, assistant.AssistantError, postfach.InboxError, PermissionError, LookupError, ValueError) as e:
         return "Fehler: %s" % e
 
 
@@ -346,8 +368,8 @@ def _run(user, name, a):
     if name == "claude_entwurf":
         r = plans.claude_write(user, int(a["aufgabe_id"]), a.get("text") or "", a.get("betreff"))
         where = {"draft": "liegt als Entwurf in Outlook", "pending": "wartet unter Mail → Freigaben"}.get(r["status"], r["status"])
-        return "Aufgabe #%s: Mail %s. Betreff: %s%s\n\n%s" % (a["aufgabe_id"], where, r["subject"],
-                                                             " (Fehler: %s)" % r["error"] if r.get("error") else "", r["plain"])
+        return "Aufgabe #%s: Mail %s. Betreff: %s%s" % (a["aufgabe_id"], where, r["subject"],
+                                                       " (Fehler: %s)" % r["error"] if r.get("error") else "")   # Text nicht zurückspiegeln: spart Nutzungslimit
     if name == "claude_aufgabe_ueberspringen":
         plans.claude_skip(user, int(a["aufgabe_id"]), a.get("grund") or "")
         return "Aufgabe #%s übersprungen, der Nutzer bekommt den Grund als Hinweis." % a["aufgabe_id"]
@@ -359,7 +381,54 @@ def _run(user, name, a):
         rows = db.q("SELECT * FROM routines WHERE status!='deleted' ORDER BY created DESC LIMIT 30")
         return "\n".join("- #%d %s (%s): %s" % (r["id"], r["name"], r["status_label"], r["summary"])
                          for r in map(engine.routine_row, rows)) or "Noch keine Routinen."
+    if name == "mein_tag":
+        return postfach.briefing_text(user)
+    if name == "posteingang":
+        return postfach.claude_list(user, a.get("ordner") or "", bool(a.get("ungelesen")), a.get("suche") or "", a.get("anzahl") or 20)
+    if name == "mail_lesen":
+        return postfach.claude_read(user, int(a["mail_id"]))
+    if name == "mail_aktion":
+        return mail_action(user, a)
     raise ToolError("Unbekanntes Werkzeug %s." % name)
+
+
+def mail_action(user, a):
+    sid, act = int(a["mail_id"]), a.get("aktion")
+    if act == "antworten":
+        r = postfach.reply(user, sid, a.get("text"), None, a.get("ziel") or "entwurf")
+        where = {"draft": "liegt als Entwurf in Outlook", "pending": "wartet unter Mail → Freigaben",
+                 "claude": "ist als Claude-Aufgabe angelegt"}.get(r["status"], r["status"])
+        return "Antwort %s. Betreff: %s%s" % (where, r["subject"], " (Fehler: %s)" % r["error"] if r.get("error") else "")
+    if act == "kategorie":
+        r = sorting.recategorize(user, sid, a.get("kategorie") or "", True)
+        return "Kategorie „%s“, Absender gemerkt%s." % (r["label"], " (%d weitere umsortiert)" % r["moved"] if r.get("moved") else "")
+    if act == "zuweisen":
+        r = postfach.assign(user, sid, person(a["person"])["id"] if a.get("person") else None)
+        return "Zugewiesen an %s." % r["name"] if r["name"] else "Zuweisung aufgehoben."
+    if act == "notiz":
+        postfach.add_note(user, sid, a.get("text") or "")
+        return "Notiz gespeichert."
+    if act == "nachfassen":
+        raw = (a.get("am") or "").strip()
+        due = _when(raw, "am") + (9 * 3600 if len(raw) <= 10 else 0)          # nur Datum: 9 Uhr
+        postfach.follow(user, sid, due, True)
+        return "Erinnerung am %s, falls bis dahin keine Antwort von dir im Verlauf ist." % _fmt(due)
+    if act == "nicht_nachfassen":
+        postfach.unfollow(user, sid)
+        return "Nachverfolgen aufgehoben."
+    if act in ("gelesen", "ungelesen"):
+        sorting.mark_read(user, sid, act == "gelesen")
+        return "Als %s markiert." % act
+    if act == "kandidat_anlegen":
+        r = postfach.to_candidate(user, sid)
+        return "Kandidat #%d %s angelegt und mit der Mail verknüpft." % (r["id"], r["name"])
+    if act == "verknuepfen":
+        for key, ent in (("kandidat_id", "kandidat"), ("auftrag_id", "auftrag"), ("kunde_id", "kunde")):
+            if a.get(key):
+                postfach.link(user, sid, ent, int(a[key]))
+                return "Mit %s #%d verknüpft." % (ent, int(a[key]))
+        raise ToolError("kandidat_id, auftrag_id oder kunde_id angeben.")
+    raise ToolError("Unbekannte Aktion.")
 
 
 def build_routine(user, a):

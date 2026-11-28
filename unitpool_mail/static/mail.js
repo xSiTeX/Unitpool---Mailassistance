@@ -122,8 +122,12 @@ async function pageRoutineForm(id) {
   const whenBox = h("div", {});
   const drawWhen = () => {
     const w = P.wann;
-    const parts = [h("div", { class: "f" }, sel(w.art, [["zeitplan", "Zu festen Zeiten"], ["intervall", "In festem Abstand"], ["einmalig", "Einmal"]],
-      (v) => { P.wann = v === "zeitplan" ? { art: v, tage: [0, 1, 2, 3, 4], uhrzeit: "09:00" } : v === "intervall" ? { art: v, alle: 1, einheit: "tage" } : { art: v, am: "" }; drawWhen(); }))];
+    const parts = [h("div", { class: "f" }, sel(w.art, [["zeitplan", "Zu festen Zeiten"], ["intervall", "In festem Abstand"], ["einmalig", "Einmal"], ["ereignis", "Sofort bei einem Ereignis"]],
+      (v) => {
+        P.wann = v === "zeitplan" ? { art: v, tage: [0, 1, 2, 3, 4], uhrzeit: "09:00" } : v === "intervall" ? { art: v, alle: 1, einheit: "tage" } : v === "ereignis" ? { art: v } : { art: v, am: "" };
+        if (v === "ereignis" && !["recruiting", "posteingang"].includes(P.wen.art)) { P.wen = { art: "recruiting", phase: "interview", empfaenger: "kandidat", seit_tagen: 0 }; drawWho(); drawStages(); }
+        drawWhen();
+      }))];
     if (w.art === "zeitplan") {
       const on = new Set(w.tage || []);
       parts.push(h("div", { class: "row" }, h("div", { class: "seg", role: "group", "aria-label": "Wochentage" }, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((lbl, i) => {
@@ -135,6 +139,9 @@ async function pageRoutineForm(id) {
     } else if (w.art === "intervall") {
       parts.push(h("div", { class: "row" }, h("span", {}, "alle"), num(w.alle, (v) => { w.alle = v; }, { min: 1, style: { width: "90px" } }),
         sel(w.einheit, [["sekunden", "Sekunden"], ["minuten", "Minuten"], ["stunden", "Stunden"], ["tage", "Tage"]], (v) => { w.einheit = v; })));
+    } else if (w.art === "ereignis") {
+      parts.push(h("p", { class: "small muted", style: { margin: 0 } }, "Startet sofort, wenn ein Kandidat in die gewählte Phase kommt (An wen: Datenbank) ",
+        "oder eine neue Mail der gewählten Kategorie eingeht (An wen: Neue Mails im Posteingang). Spätere Stufen prüft die Software alle 15 Minuten."));
     } else {
       parts.push(h("input", { type: "datetime-local", value: typeof w.am === "number" ? tsToLocal(w.am) : (w.am || "").replace(" ", "T"), oninput: (e) => { w.am = e.target.value.replace("T", " "); } }));
     }
@@ -145,9 +152,21 @@ async function pageRoutineForm(id) {
   const whoBox = h("div", {});
   const drawWho = () => {
     const v = P.wen;
-    const parts = [h("div", { class: "f" }, sel(v.art, [["adressen", "Feste Adressen"], ["recruiting", "Kandidaten oder Kunden aus der Datenbank"], ["postfach", "Empfänger meiner gesendeten Mails"]],
-      (a) => { P.wen = a === "postfach" ? { art: a, max_alter_tage: 60, nur_ohne_antwort: true } : a === "recruiting" ? { art: a, phase: "vorgestellt", empfaenger: "kandidat", seit_tagen: 0 } : { art: a, adressen: [] }; drawWho(); drawStages(); }))];
-    if (v.art === "adressen") {
+    const parts = [h("div", { class: "f" }, sel(v.art, [["adressen", "Feste Adressen"], ["recruiting", "Kandidaten oder Kunden aus der Datenbank"], ["postfach", "Empfänger meiner gesendeten Mails"],
+      ["posteingang", "Absender neuer Mails im Posteingang"]],
+      (a) => { P.wen = a === "postfach" ? { art: a, max_alter_tage: 60, nur_ohne_antwort: true } : a === "recruiting" ? { art: a, phase: "vorgestellt", empfaenger: "kandidat", seit_tagen: 0 }
+        : a === "posteingang" ? { art: a, kategorien: ["bewerbung"], max_alter_tage: 14, nur_ohne_antwort: true } : { art: a, adressen: [] }; drawWho(); drawStages(); }))];
+    if (v.art === "posteingang") {
+      const on = new Set(v.kategorien || []);
+      const cats = [["bewerbung", "Bewerbungen"], ["kandidat", "Kandidaten"], ["kunde", "Kunden"], ["termin", "Termine"], ["rechnung", "Rechnungen"], ["intern", "Intern"], ["sonstiges", "Sonstiges"]];
+      parts.push(field("Bei neuen Mails in", h("div", { class: "seg wrap", role: "group", "aria-label": "Kategorien" }, cats.map(([k, lbl]) => {
+        const b = h("button", { type: "button", class: on.has(k) ? "on" : null, "aria-pressed": on.has(k) ? "true" : "false" }, lbl);
+        b.onclick = () => { on.has(k) ? on.delete(k) : on.add(k); v.kategorien = [...on]; b.classList.toggle("on"); b.setAttribute("aria-pressed", on.has(k)); };
+        return b;
+      })), "Die Mail geht als Antwort im Verlauf an den Absender. Erfasst werden nur Mails, die nach der Freigabe eingehen."),
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: v.nur_ohne_antwort !== false, onchange: (e) => { v.nur_ohne_antwort = e.target.checked; } }),
+        h("span", {}, "Überspringen, wenn ich schon selbst geantwortet habe")));
+    } else if (v.art === "adressen") {
       parts.push(field("Adressen", h("textarea", { placeholder: "eine pro Zeile oder mit Komma", oninput: (e) => { v.adressen = e.target.value; } }, Array.isArray(v.adressen) ? v.adressen.join("\n") : (v.adressen || ""))));
     } else if (v.art === "postfach") {
       const phr = (val, set, ph) => h("textarea", { rows: 3, placeholder: ph, oninput: (e) => set(e.target.value.split("\n").map((x) => x.trim()).filter(Boolean)) },
@@ -194,7 +213,7 @@ async function pageRoutineForm(id) {
 
   // ---- Stufen
   const stageBox = h("div", {});
-  const refText = () => ({ postfach: "nach der gesendeten Mail", recruiting: "nach Beginn der Phase", adressen: "nach der Freigabe" })[P.wen.art];
+  const refText = () => ({ postfach: "nach der gesendeten Mail", recruiting: "nach Beginn der Phase", adressen: "nach der Freigabe", posteingang: "nach Eingang der Mail" })[P.wen.art];
   const drawStages = () => {
     const rows = P.stufen.map((s, i) => {
       const claude = typeof s.anweisung === "string";
@@ -326,9 +345,18 @@ async function pageRoutineDetail(id) {
     mine ? h("a", { class: "btn", href: "#/mail/routinen/" + id + "/bearbeiten" }, "Bearbeiten") : null,
     mine ? h("button", { class: "btn danger", onclick: remove }, "Löschen") : null];
   if (proposed) loadPreview();
+  // Vertrauen: nach vielen Freigaben in Folge ohne Verwerfen darf ein Admin die Routine selbst senden lassen
+  const trustCard = !proposed && r.mode === "review" && r.status === "active" && r.trust >= r.trust_needed ? h("div", { class: "card", style: { marginBottom: "16px" } },
+    h("h2", {}, icon("shield"), " Bewährt: ", r.trust, " Freigaben in Folge ohne Verwerfen"),
+    h("p", { class: "muted" }, "Du hast jede Mail dieser Routine durchgewunken. Sie kann ab jetzt selbst senden, innerhalb des Tageslimits von ",
+      r.daily_limit, " Mails. Not-Aus und Testmodus gelten weiter."),
+    can("admin") ? h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => {
+      if (!(await confirmDanger("„" + r.name + "“ selbst senden lassen?", "Neue Mails dieser Routine gehen ohne Freigabe raus. Zurück auf Freigabe geht jederzeit über „Bearbeiten“.", "Selbst senden lassen", true))) return;
+      await act(() => api("POST", "/api/routines/" + id + "/autonom"), "Routine sendet ab jetzt selbst"); render();
+    } }, "Selbst senden lassen")) : h("p", { class: "small muted" }, "Einschalten kann nur ein Admin.")) : null;
   return h("div", {},
     pageHead(r.name, r.schedule_label, ...actions),
-    approveCard,
+    approveCard, trustCard,
     proposed ? null : h("div", { class: "grid g3" },
       h("div", { class: "card flush" }, h("h2", {}, "Läufe"), d.runs.length ? h("ul", { class: "list" }, d.runs.map((x) => h("li", {},
         h("div", { class: "grow" }, h("a", { href: "#/mail/laeufe/" + x.id, class: "title" }, fmtDT(x.started)), h("div", { class: "sub" }, x.started_by, " · ", x.found, " gefunden, ", x.skipped, " übersprungen, ", x.queued, " zur Freigabe, ", x.sent, " gesendet")),
@@ -341,14 +369,16 @@ async function pageRoutineDetail(id) {
 }
 
 // ------------------------------------------------------------ Posteingang wie Outlook
-// Drei Spalten wie in Outlook: links Ordner (Kategorien), Mitte die Mails (nach Tagen gruppiert, oben „Relevant“ und
-// „Sonstige“), rechts der Lesebereich. Beim Öffnen ist keine Mail gewählt. Pfeiltasten wechseln, Esc schließt.
-// Gelesen/ungelesen gilt nur in der Software; Outlook bleibt unverändert. Handy: Ordner als Auswahl, Mail als eigene Seite.
+// Drei Spalten wie in Outlook: links Ordner (Kategorien, Mir zugewiesen, Nachverfolgt), Mitte die Mails (nach Tagen, oben
+// „Relevant“ und „Sonstige“), rechts der Lesebereich mit Aktionen: Antworten (selbst oder Claude), Nachverfolgen, Zuweisen,
+// Datenbank, Notizen. Beim Öffnen ist keine Mail gewählt. Pfeiltasten wechseln, Esc schließt. Alles nur in der Software;
+// Antworten landen als Entwurf in Outlook oder unter Freigaben, gesendet wird von hier nie.
 // Mailtexte sind fremder Inhalt: nur als Text einsetzen (dir=auto für gemischte Schriften wie Arabisch und Deutsch).
 const SORT_SOURCE = { regel: "Regel", haiku: "Haiku", hand: "von Hand" };
 const PHONE = window.matchMedia("(max-width: 760px)");
 const FOLDER_ICON = { kandidat: "users", bewerbung: "file", kunde: "briefcase", termin: "calendar", rechnung: "receipt", intern: "chat",
   sonstiges: "mail", benachrichtigung: "bell", newsletter: "megaphone", automatisch: "repeat" };
+const ENTITY = { kandidat: ["Kandidat", "kandidaten"], auftrag: ["Auftrag", "auftraege"], kunde: ["Kunde", "kunden"] };
 let INBOX_SEL = null;
 let INBOX_VIEW = { folder: "", tab: "relevant" };
 window.addEventListener("hashchange", () => { if (!location.hash.startsWith("#/mail/posteingang")) INBOX_SEL = null; });
@@ -387,7 +417,6 @@ function senderInitials(m) {
   const w = n.split(/[\s@._-]+/).filter((x) => /[\p{L}\p{N}]/u.test(x));
   return ((w[0] || "?")[0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase();
 }
-// feste Farbe je Absender (wie Outlook), gedämpft
 function senderHue(m) { let x = 0; for (const c of (m.from_email || m.from_name || "")) x = (x * 31 + c.charCodeAt(0)) % 360; return x; }
 function senderAvatar(m, cls) {
   return h("span", { class: "ol-av " + (cls || ""), style: "--h:" + senderHue(m), "aria-hidden": "true" }, senderInitials(m));
@@ -398,12 +427,117 @@ function mailParagraphs(text) {
   return parts.length ? parts.map((p) => h("p", { dir: "auto" }, p)) : [h("p", { class: "muted" }, "(kein Text)")];
 }
 
+// ---- Aktionen an einer Mail (Lesebereich und Handy-Seite)
+function replyDialog(m, done) {
+  const text = h("textarea", { rows: 7, placeholder: "z. B. „Danke, ich melde mich bis Freitag mit dem Stand beim Kunden.“" });
+  const err = h("div", { class: "err" });
+  const send = async (claude) => {
+    err.textContent = "";
+    try {
+      const r = await api("POST", "/api/inbox/" + m.id + "/reply", claude ? { anweisung: text.value, ziel: "entwurf" } : { text: text.value, ziel: "entwurf" });
+      dlg.close();
+      toast(claude ? "Claude-Aufgabe angelegt: Sag deinem Claude „schreib meine offenen Antworten“." : r.status === "draft" ? "Entwurf liegt in Outlook" : "Antwort: " + (r.error || r.status), r.status === "error");
+      if (done) done();
+    } catch (e) { err.textContent = e.message; }
+  };
+  const own = h("button", { type: "button", class: "btn primary", onclick: () => text.value.trim().length < 10 ? (err.textContent = "Bitte mindestens einen kurzen Satz schreiben.") : send(false) }, "Als Entwurf in Outlook");
+  const dlg = openDialog("Antworten an " + (m.from_name || m.from_email), [
+    h("p", { class: "muted" }, "Nur den Hauptteil schreiben. Anrede, Gruß, Signatur und DIN 5008 setzt die Software in deinem Mail-Format. Gesendet wird von hier nichts: Die Antwort liegt danach als Entwurf in Outlook."),
+    field("Text oder Stichpunkte für Claude", text), err,
+    h("p", { class: "small muted" }, "„Claude schreiben lassen“: Was du hier einträgst, ist die Anweisung. Dein Claude schreibt die Mail mit dem Verlauf als Hintergrund.")],
+  [h("button", { type: "button", class: "btn", onclick: () => send(true) }, icon("spark"), "Claude schreiben lassen"), own]);
+  text.focus();
+}
+
+function followMenu(anchor, m, refresh) {
+  const at = (days, hour) => { const d = addDays(startOfDay(new Date()), days); d.setHours(hour, 0, 0, 0); return sec(d); };
+  const monday = () => { const d = addDays(startOfWeek(new Date()), 7); d.setHours(9, 0, 0, 0); return sec(d); };
+  const set = async (due) => { await act(() => api("PUT", "/api/inbox/" + m.id + "/follow", { due, only_no_reply: true })); toast("Erinnerung " + fmtDT(due) + ", falls du bis dahin nicht geantwortet hast"); refresh(); };
+  openMenu(anchor, [{ title: "Erinnern, falls keine Antwort von dir" },
+    { icon: "flag", label: "Heute 17:00", onclick: () => set(at(0, 17)) },
+    { icon: "flag", label: "Morgen 9:00", onclick: () => set(at(1, 9)) },
+    { icon: "flag", label: "In 3 Tagen", onclick: () => set(at(3, 9)) },
+    { icon: "flag", label: "Nächste Woche (Mo 9:00)", onclick: () => set(monday()) },
+    { icon: "calendar", label: "Datum wählen …", onclick: () => {
+      const inp = h("input", { type: "datetime-local", value: new Date(at(2, 9) * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) });
+      const dlg = openDialog("Nachverfolgen am", [field("Zeitpunkt", inp)], [h("button", { type: "button", class: "btn", onclick: () => dlg.close() }, "Abbrechen"),
+        h("button", { type: "button", class: "btn primary", onclick: () => { dlg.close(); set(sec(new Date(inp.value))); } }, "Erinnerung setzen")]);
+      inp.focus();
+    } },
+    m.followup ? "sep" : null,
+    m.followup ? { icon: "x", label: "Nicht mehr nachverfolgen", onclick: async () => { await act(() => api("DELETE", "/api/inbox/" + m.id + "/follow")); refresh(); } } : null],
+  { label: "Nachverfolgen" });
+}
+
+function assignMenu(anchor, m, team, refresh) {
+  const set = async (pid) => { const r = await act(() => api("PUT", "/api/inbox/" + m.id + "/assign", { person_id: pid })); toast(r.name ? "Zugewiesen an " + r.name : "Zuweisung aufgehoben"); refresh(); };
+  const cur = m.assigned ? m.assigned.id : null;
+  openMenu(anchor, [{ title: "Wer kümmert sich?" }, ...team.map((p) => ({ icon: "user", label: p.name + (p.id === ME.user.id ? " (ich)" : ""), on: p.id === cur, onclick: () => set(p.id) })),
+    cur ? "sep" : null, cur ? { icon: "x", label: "Niemand", onclick: () => set(null) } : null], { label: "Zuweisen" });
+}
+
+function linkDialog(m, refresh) {
+  const q = h("input", { type: "search", placeholder: "Name, Position oder Firma", autocomplete: "off" });
+  const list = h("ul", { class: "list pick-list" });
+  let t = null;
+  const link = async (entity, id) => { await act(() => api("POST", "/api/inbox/" + m.id + "/link", { entity, id }), "Verknüpft"); dlg.close(); refresh(); };
+  q.oninput = () => { clearTimeout(t); t = setTimeout(async () => {
+    if (q.value.trim().length < 2) return list.replaceChildren();
+    const r = await api("GET", "/api/rc/search?q=" + encodeURIComponent(q.value));
+    const row = (entity, id, title, sub) => h("li", {}, h("div", { class: "grow" }, h("b", {}, title), sub ? h("div", { class: "sub" }, sub) : null),
+      h("button", { type: "button", class: "btn sm", onclick: () => link(entity, id) }, "Verknüpfen"));
+    list.replaceChildren(...r.candidates.map((c) => row("kandidat", c.id, c.name, "Kandidat · " + [c.position, c.city].filter(Boolean).join(", "))),
+      ...r.jobs.map((j) => row("auftrag", j.id, j.title, "Auftrag · " + (j.company || ""))), ...r.companies.map((c) => row("kunde", c.id, c.name, "Kunde · " + (c.city || ""))));
+    if (!list.children.length) list.append(h("li", { class: "muted" }, "Nichts gefunden."));
+  }, 200); };
+  const dlg = openDialog("Mit der Datenbank verknüpfen", [field("Suchen", q), list], null);
+  q.focus();
+}
+
+function dbMenu(anchor, m, refresh) {
+  const create = async (force) => {
+    try {
+      const r = await api("POST", "/api/inbox/" + m.id + "/candidate", { force });
+      toast("Kandidat " + r.name + " angelegt"); refresh();
+    } catch (e) {
+      if (/schon vorhanden/i.test(e.message) && await confirmDanger("Trotzdem neu anlegen?", e.message + " Lieber verknüpfen, wenn es dieselbe Person ist.", "Neu anlegen", true)) create(true);
+      else toast(e.message, true);
+    }
+  };
+  openMenu(anchor, [{ icon: "plus", label: "Als Kandidat anlegen", onclick: () => create(false) },
+    { icon: "database", label: "Mit Kandidat, Auftrag oder Kunde verknüpfen …", onclick: () => linkDialog(m, refresh) }], { label: "Datenbank" });
+}
+
 function readerView(m, cats, opts) {
   opts = opts || {};
+  const edit = perm("mail.bearbeiten");
   const to = (m.to || []).map((t) => Array.isArray(t) ? (t[0] || t[1]) : (t.name || t.address || t)).filter(Boolean).join(", ");
+  const refresh = opts.refresh || (() => render(true));
+  const btn = (ic, label, fn, cls) => h("button", { type: "button", class: "btn sm tip-down " + (cls || "ghost"), "aria-label": label, "data-tip": cls === "primary" ? null : label,
+    "aria-haspopup": cls === "mbtn" ? "menu" : null, onclick: (e) => fn(e.currentTarget) }, icon(ic), h("span", { class: "lbl", "aria-hidden": "true" }, label));
+  const summaryBox = h("div", { class: "ol-summary", hidden: true });
+  const summarize = async () => {
+    summaryBox.hidden = false; summaryBox.replaceChildren(h("span", { class: "muted" }, "Claude fasst zusammen …"));
+    try { const r = await api("POST", "/api/inbox/" + m.id + "/summary"); summaryBox.replaceChildren(h("b", {}, "Zusammenfassung"), mailParagraphs(r.summary)); }
+    catch (e) { summaryBox.replaceChildren(h("span", { class: "err" }, e.message)); }
+  };
+  const noteInput = h("input", { type: "text", placeholder: "Notiz für dich und dein Team …", "aria-label": "Notiz", maxlength: 4000 });
+  const addNote = async () => { if (!noteInput.value.trim()) return; await act(() => api("POST", "/api/inbox/" + m.id + "/notes", { text: noteInput.value })); refresh(); };
+  noteInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addNote(); } });
+  const chips = [
+    m.assigned ? h("span", { class: "ol-chip" }, icon("user"), "Zugewiesen an ", h("b", {}, m.assigned.name)) : null,
+    m.followup ? h("span", { class: "ol-chip warn" }, icon("flag"), "Nachverfolgen ", fmtDT(m.followup.due)) : null,
+    ...(m.links || []).map((l) => h("a", { class: "ol-chip link", href: "#/datenbank/" + ENTITY[l.entity][1] + "/" + l.entity_id, title: l.auto ? "Erkannt an der Mail-Adresse" : "Verknüpft" },
+      icon(l.entity === "kandidat" ? "users" : l.entity === "auftrag" ? "file" : "briefcase"), ENTITY[l.entity][0] + ": ", h("b", {}, l.label))),
+  ].filter(Boolean);
   return [
     h("div", { class: "ol-rbar" },
-      opts.onUnread && perm("mail.bearbeiten") ? h("button", { type: "button", class: "btn sm ghost", onclick: opts.onUnread }, icon("mail"), "Als ungelesen markieren") : null,
+      edit ? btn("reply", "Antworten", () => replyDialog(m, refresh), "primary") : null,
+      edit ? btn("flag", m.followup ? "Nachverfolgt" : "Nachverfolgen", (a) => followMenu(a, m, refresh), "mbtn") : null,
+      edit && opts.team ? btn("user", "Zuweisen", (a) => assignMenu(a, m, opts.team, refresh), "mbtn") : null,
+      edit && perm("datenbank.bearbeiten") ? btn("database", "Datenbank", (a) => dbMenu(a, m, refresh), "mbtn") : null,
+      opts.ai ? btn("spark", "Zusammenfassen", summarize) : null,
+      opts.onUnread && edit ? iconBtn("mail", "Als ungelesen markieren", opts.onUnread, "sm tip-down") : null,
       h("span", { class: "grow" }),
       h("span", { class: "ol-rcat" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), categorySelect(m, cats, opts.after),
         tip("Sortiert: " + (SORT_SOURCE[m.source] || m.source) + (m.reason ? " · " + m.reason : "") + ". Änderst du die Kategorie, merkt sich die Software den Absender.")),
@@ -415,9 +549,14 @@ function readerView(m, cats, opts) {
           h("div", { class: "clip" }, h("b", { dir: "auto" }, m.from_name || m.from_email || "(ohne Absender)"),
             m.from_name ? h("span", { class: "muted" }, " <" + m.from_email + ">") : null),
           to ? h("div", { class: "small muted clip" }, "An: ", to) : null),
-        h("span", { class: "small muted ol-rdate" }, fmtDT(m.at)))),
-    h("div", { class: "ol-rbody" }, m.error ? h("p", { class: "small err" }, m.error) : null,
-      h("div", { class: "reader-text" }, mailParagraphs(m.text || m.preview))),
+        h("span", { class: "small muted ol-rdate" }, fmtDT(m.at))),
+      chips.length ? h("div", { class: "ol-chips" }, chips) : null),
+    h("div", { class: "ol-rbody" }, m.error ? h("p", { class: "small err" }, m.error) : null, summaryBox,
+      h("div", { class: "reader-text" }, mailParagraphs(m.text || m.preview)),
+      m.notes ? h("section", { class: "ol-notes", "aria-label": "Notizen" },
+        h("h3", {}, "Notizen", m.notes.length ? h("span", { class: "muted" }, " " + m.notes.length) : null),
+        m.notes.map((n) => h("div", { class: "ol-note" }, h("b", {}, n.name || "?"), h("span", { class: "muted small" }, " · " + fmtRel(n.created)), h("div", { dir: "auto" }, n.text))),
+        edit ? h("div", { class: "row" }, noteInput, h("button", { type: "button", class: "btn sm", onclick: addNote }, "Notiz speichern")) : null) : null),
   ];
 }
 
@@ -426,14 +565,16 @@ async function pageInbox() {
   scheduleRefresh(60000);
   const canEdit = perm("mail.bearbeiten");
   const quiet = new Set(d.quiet || []);
-  const q0 = new URLSearchParams(location.hash.split("?")[1] || "").get("cat");
-  if (q0 !== null) INBOX_VIEW.folder = q0;
+  const q0 = new URLSearchParams(location.hash.split("?")[1] || "");
+  if (q0.get("cat") !== null) INBOX_VIEW.folder = q0.get("cat");
+  if (q0.get("mail")) INBOX_SEL = Number(q0.get("mail"));       // Link aus einer Benachrichtigung
   const run = async () => { const r = await act(() => api("POST", "/api/inbox/run")); toast(r.new ? r.new + " neue Mails sortiert" : "Keine neuen Mails"); boot(); };
   const items = d.items.map((m) => Object.assign(m, { unread: !m.read_at }));
   const total = items.length;
+  const SPECIAL = { zugewiesen: (m) => m.assigned_to === ME.user.id, nachverfolgt: (m) => !!m.follow_due };
 
   // ---- Ordner links
-  const folderCount = (key) => items.filter((m) => m.unread && (!key || m.category === key)).length;
+  const inFolder = (m, key) => !key || (SPECIAL[key] ? SPECIAL[key](m) : m.category === key);
   const folderRows = {};
   const folderItem = (key, label, ic) => {
     const n = h("span", { class: "ol-fn" });
@@ -444,16 +585,22 @@ async function pageInbox() {
   const folders = h("nav", { class: "ol-folders", "aria-label": "Ordner" },
     h("div", { class: "ol-fh" }, "Posteingang"),
     folderItem("", "Alle Mails", "inbox"),
+    folderItem("zugewiesen", "Mir zugewiesen", "user"),
+    folderItem("nachverfolgt", "Nachverfolgt", "flag"),
+    h("div", { class: "ol-fh" }, "Kategorien"),
     d.categories.filter((c) => d.counts[c.key]).map((c) => folderItem(c.key, c.label, FOLDER_ICON[c.key] || "mail")),
     h("div", { class: "ol-fnote small muted" }, "Sortiert automatisch, nur in der Software.",
       tip("Neue Mails bekommen im Hintergrund eine Kategorie. Outlook bleibt unverändert. ",
         d.ai.on && d.ai.available ? "Unklare Mails sortiert Claude Haiku." : d.ai.available ? "Haiku ist aus (Einstellungen)." : "Feste Regeln sortieren, Haiku braucht einen API-Schlüssel.")),
     !d.enabled ? h("div", { class: "ol-fnote small muted" }, "Automatische Sortierung ist aus (Einstellungen → Posteingang).") : null);
   const phoneFolder = h("select", { class: "ol-fsel", "aria-label": "Ordner", onchange: () => setFolder(phoneFolder.value) },
-    h("option", { value: "" }, "Alle Mails (" + total + ")"),
+    h("option", { value: "" }, "Alle Mails (" + total + ")"), h("option", { value: "zugewiesen" }, "Mir zugewiesen"), h("option", { value: "nachverfolgt" }, "Nachverfolgt"),
     d.categories.filter((c) => d.counts[c.key]).map((c) => h("option", { value: c.key }, c.label + " (" + d.counts[c.key] + ")")));
   const updateCounts = () => {
-    for (const [k, r] of Object.entries(folderRows)) { const u = folderCount(k); r.n.textContent = u || ""; r.a.classList.toggle("has-unread", !!u); }
+    for (const [k, r] of Object.entries(folderRows)) {
+      const u = items.filter((m) => inFolder(m, k) && (SPECIAL[k] ? true : m.unread)).length;
+      r.n.textContent = u || ""; r.a.classList.toggle("has-unread", !!u && !SPECIAL[k]);
+    }
     tabRel.querySelector(".n").textContent = items.filter((m) => m.unread && !quiet.has(m.category)).length || "";
     tabOth.querySelector(".n").textContent = items.filter((m) => m.unread && quiet.has(m.category)).length || "";
   };
@@ -461,18 +608,22 @@ async function pageInbox() {
   // ---- Mails in der Mitte
   const reader = h("section", { class: "ol-reader", "aria-label": "Lesebereich", tabindex: "-1" });
   const emptyReader = () => reader.replaceChildren(h("div", { class: "ol-empty" }, icon("mail"), h("b", {}, "Wähle eine Mail aus, um sie zu lesen."), h("div", { class: "small" }, "Nichts ausgewählt")));
-  const rows = items.map((m) => {
+  const rowFor = (m) => {
     const li = h("li", { role: "option", tabindex: "-1", "aria-selected": "false", class: m.unread ? "unread" : "" },
       senderAvatar(m),
       h("div", { class: "ol-mt" },
-        h("div", { class: "ol-l1" }, h("span", { class: "ol-from", dir: "auto" }, m.from_name || m.from_email || "(ohne Absender)"), h("span", { class: "ol-time" }, shortTime(m.at))),
+        h("div", { class: "ol-l1" }, h("span", { class: "ol-from", dir: "auto" }, m.from_name || m.from_email || "(ohne Absender)"),
+          m.follow_due ? h("span", { class: "ol-flag", title: "Nachverfolgen " + fmtDT(m.follow_due) }, icon("flag")) : null,
+          h("span", { class: "ol-time" }, shortTime(m.at))),
         h("div", { class: "ol-subj", dir: "auto" }, m.subject || "(ohne Betreff)"),
         h("div", { class: "ol-l3" }, h("span", { class: "ol-prev", dir: "auto" }, m.preview || ""),
+          m.assigned_name ? h("span", { class: "ol-tag", title: "Zugewiesen" }, icon("user"), m.assigned_name.split(" ")[0]) : null,
           h("span", { class: "ol-tag" }, h("span", { class: "cat-dot c-" + m.category, "aria-hidden": "true" }), m.label))));
     li._m = m;
     li.onclick = () => select(li, true);
     return li;
-  });
+  };
+  const rows = items.map(rowFor);
   const list = h("ul", { class: "ol-mails", role: "listbox", "aria-label": "Mails" });
   const listHead = h("div", { class: "ol-lh" });
   const tabRel = h("button", { type: "button", class: "ol-tab", onclick: () => setTab("relevant") }, "Relevant", h("span", { class: "n" }));
@@ -486,18 +637,18 @@ async function pageInbox() {
     return rows.filter((r) => {
       const m = r._m;
       if (q) return ((m.from_name || "") + " " + (m.from_email || "") + " " + (m.subject || "") + " " + (m.preview || "")).toLowerCase().includes(q);
-      if (f) return m.category === f;
+      if (f) return inFolder(m, f);
       return INBOX_VIEW.tab === "sonstige" ? quiet.has(m.category) : !quiet.has(m.category);
     });
   };
+  const folderLabel = (f) => ({ zugewiesen: "Mir zugewiesen", nachverfolgt: "Nachverfolgt" })[f] || (d.categories.find((c) => c.key === f) || {}).label || "Alle Mails";
   function fill() {
     const f = INBOX_VIEW.folder, q = search.value.trim();
     for (const [k, r] of Object.entries(folderRows)) { r.a.classList.toggle("on", k === f); r.a.setAttribute("aria-current", k === f ? "page" : "false"); }
     phoneFolder.value = f;
     tabRel.classList.toggle("on", INBOX_VIEW.tab === "relevant"); tabOth.classList.toggle("on", INBOX_VIEW.tab === "sonstige");
     tabRel.setAttribute("aria-pressed", INBOX_VIEW.tab === "relevant" ? "true" : "false"); tabOth.setAttribute("aria-pressed", INBOX_VIEW.tab === "sonstige" ? "true" : "false");
-    const label = q ? "Suchergebnisse" : f ? (d.categories.find((c) => c.key === f) || {}).label || f : "Alle Mails";
-    listHead.replaceChildren(h("h2", {}, label), !f && !q ? tabs : null);
+    listHead.replaceChildren(h("h2", {}, q ? "Suchergebnisse" : folderLabel(f)), !f && !q ? tabs : null);
     const vis = shown();
     const kids = [];
     let last = null;
@@ -512,7 +663,8 @@ async function pageInbox() {
     if (cur) cur.tabIndex = 0;
     empty.hidden = !!vis.length;
     empty.replaceChildren(h("b", {}, total ? (q ? "Nichts gefunden" : "Hier ist nichts") : "Noch nichts sortiert"),
-      h("div", {}, total ? (q ? "Andere Wörter versuchen." : "Neue Mails erscheinen hier, sobald sie sortiert sind.") : "Neue Mails erscheinen nach dem nächsten Hintergrund-Lauf."),
+      h("div", {}, f === "zugewiesen" ? "Mails, die dir jemand zuweist, erscheinen hier." : f === "nachverfolgt" ? "Markiere eine Mail mit „Nachverfolgen“, dann erinnert dich die Software." :
+        total ? (q ? "Andere Wörter versuchen." : "Neue Mails erscheinen hier, sobald sie sortiert sind.") : "Neue Mails erscheinen nach dem nächsten Hintergrund-Lauf."),
       !total && canEdit ? h("div", { style: { marginTop: "12px" } }, h("button", { class: "btn", onclick: run }, "Jetzt sortieren")) : null);
     updateCounts();
   }
@@ -532,9 +684,9 @@ async function pageInbox() {
   const setUnread = (m, li, on) => { m.unread = on; li.classList.toggle("unread", on); updateCounts(); };
   async function show(li) {
     const m = li._m, my = ++seq;
-    const opts = { close, after: () => render(true), onUnread: async () => {
-      await act(() => api("PUT", "/api/inbox/" + m.id + "/read", { read: false })); setUnread(m, li, true); close(); boot(); } };
-    reader.replaceChildren(...readerView(m, d.categories, opts));
+    const opts = { close, team: d.team, ai: d.ai.available, after: () => render(true), refresh: () => show(li).then(() => render(true)),
+      onUnread: async () => { await act(() => api("PUT", "/api/inbox/" + m.id + "/read", { read: false })); setUnread(m, li, true); close(); boot(); } };
+    if (my === 1 || !reader.querySelector(".ol-rhead")) reader.replaceChildren(...readerView(m, d.categories, opts));
     try {
       const full = await api("GET", "/api/inbox/" + m.id);
       if (my !== seq) return;
@@ -559,7 +711,7 @@ async function pageInbox() {
       if (n) select(n, true);
     } else if (e.key === "Enter" && i >= 0) { e.preventDefault(); select(vis[i], false); reader.focus(); }
   });
-  box.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.classList.contains("reading") && e.target.tagName !== "SELECT") { e.preventDefault(); close(); } });
+  box.addEventListener("keydown", (e) => { if (e.key === "Escape" && box.classList.contains("reading") && !document.querySelector(".menu, dialog[open]") && !/SELECT|INPUT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); close(); } });
 
   box.append(
     h("div", { class: "ol-bar" },
@@ -570,7 +722,7 @@ async function pageInbox() {
     h("div", { class: "ol-list" }, listHead, list, empty),
     reader);
   fill();
-  const keep = !PHONE.matches && rows.find((r) => r._m.id === INBOX_SEL && r.isConnected);
+  const keep = !PHONE.matches && rows.find((r) => r._m.id === INBOX_SEL);
   if (keep) setTimeout(() => select(keep, false), 0); else { INBOX_SEL = null; emptyReader(); }
   return box;
 }
@@ -580,7 +732,7 @@ async function pageInboxMail(m) {
   const [full, d] = await Promise.all([api("GET", "/api/inbox/" + id), api("GET", "/api/inbox")]);
   return h("div", {},
     h("div", { class: "head" }, h("a", { href: "#/mail/posteingang", class: "btn sm ghost" }, icon("chevl"), "Posteingang")),
-    h("section", { class: "ol-reader ol-page", "aria-label": "Mail" }, readerView(full, d.categories, { after: () => render(true) })));
+    h("section", { class: "ol-reader ol-page", "aria-label": "Mail" }, readerView(full, d.categories, { team: d.team, ai: d.ai.available, after: () => render(true) })));
 }
 
 // ------------------------------------------------------------ Freigaben

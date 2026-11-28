@@ -89,6 +89,38 @@ function sidebar(active, app) {
     h("div", { class: "side-f" }, accountButton(mini ? "mini" : "full")));
 }
 
+// ------------------------------------------------------------ Aufklapp-Menü (gleiches Aussehen wie das Konto-Menü)
+// items: [{icon, label, onclick, on}] | "sep" | {title}. Pfeiltasten, Esc, Klick daneben schließt; Fokus zurück auf den Knopf.
+function openMenu(anchor, items, opts) {
+  opts = opts || {};
+  closeMenu();
+  const menu = h("div", { class: "menu pop", role: "menu", "aria-label": opts.label || "Menü" }, items.filter(Boolean).map((it) =>
+    it === "sep" ? h("div", { class: "menu-sep", role: "separator" })
+      : it.title ? h("div", { class: "menu-title" }, it.title)
+        : h("button", { type: "button", role: "menuitem", class: "menu-item" + (it.on ? " on" : ""), onclick: () => { closeMenu(true); it.onclick(); } },
+          it.icon ? icon(it.icon) : h("span", { class: "menu-ic" }), h("span", { class: "grow clip" }, it.label), it.on ? icon("check") : null)));
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect(), w = menu.offsetWidth, hgt = menu.offsetHeight;
+  menu.style.left = Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px";
+  menu.style.top = (r.bottom + 6 + hgt > innerHeight ? Math.max(8, r.top - hgt - 6) : r.bottom + 6) + "px";
+  anchor.setAttribute("aria-expanded", "true");
+  const list = () => [...menu.querySelectorAll("[role^=menuitem]")];
+  (list()[0] || menu).focus();
+  menu.addEventListener("keydown", (e) => {
+    const l = list(), i = l.indexOf(document.activeElement);
+    if (e.key === "Escape") { e.preventDefault(); closeMenu(true); }
+    else if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); l[(i + (e.key === "ArrowDown" ? 1 : -1) + l.length) % l.length].focus(); }
+    else if (e.key === "Tab") closeMenu();
+  });
+  const onDown = (e) => { if (!menu.contains(e.target) && !anchor.contains(e.target)) closeMenu(); };
+  document.addEventListener("mousedown", onDown, true);
+  menuCleanup = (focusBack) => {
+    document.removeEventListener("mousedown", onDown, true);
+    anchor.setAttribute("aria-expanded", "false");
+    if (focusBack && anchor.isConnected) anchor.focus();
+  };
+}
+
 // ------------------------------------------------------------ Konto-Menü (Klick auf den eigenen Namen)
 function initials() { return (ME.user.name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase(); }
 function accountButton(kind) {

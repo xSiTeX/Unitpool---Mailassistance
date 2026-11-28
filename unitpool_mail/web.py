@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 from urllib.parse import quote, unquote
 
-from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, connector, db, engine, mcp_server, plans, providers, recruit, smart, sorting
+from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, connector, db, engine, mcp_server, plans, postfach, providers, recruit, smart, sorting
 
 COOKIE = "up_session"
 SETUP_TOKEN = None
@@ -274,7 +274,9 @@ def rc_candidate_new(h, user, b, q):
 
 @route("GET", r"/api/rc/candidates/(\d+)", "viewer")
 def rc_candidate(h, user, b, q, cid):
-    return chat_call(recruit.candidate_detail, cid)
+    c = chat_call(recruit.candidate_detail, cid)
+    c["mails"] = postfach.mails_for(user, "kandidat", cid) if auth.has(user, "mail") else []
+    return c
 
 
 @route("PUT", r"/api/rc/candidates/(\d+)", "viewer")
@@ -556,7 +558,9 @@ def mailprefs_get(h, user, b, q):
 def inbox_get(h, user, b, q):
     """Sortierter Posteingang (nur in der Software, Outlook bleibt unverändert)."""
     try:
-        return sorting.listing(user, (q.get("cat") or [None])[0] or None, (q.get("mailbox") or [None])[0] or None)
+        d = sorting.listing(user, (q.get("cat") or [None])[0] or None, (q.get("mailbox") or [None])[0] or None)
+        d["team"] = db.q("SELECT id, name FROM users WHERE active=1 AND role!='gast' ORDER BY name")
+        return d
     except PermissionError as e:
         raise ApiError(str(e), 403)
 
@@ -567,6 +571,7 @@ def inbox_detail(h, user, b, q, sid):
         d = sorting.detail(user, int(sid))
         if not d.get("read_at"):
             sorting.mark_read(user, int(sid), True)       # Öffnen heißt gelesen (wie in Outlook)
+        d.update(postfach.extras(user, d))
         return d
     except PermissionError as e:
         raise ApiError(str(e), 403)
@@ -592,6 +597,69 @@ def inbox_read(h, user, b, q, sid):
         raise ApiError(str(e), 403)
     except LookupError as e:
         raise ApiError(str(e), 404)
+
+
+def inbox_call(fn, *a):
+    try:
+        return fn(*a)
+    except PermissionError as e:
+        raise ApiError(str(e), 403)
+    except (postfach.InboxError, LookupError, ValueError) as e:
+        raise ApiError(str(e))
+    except recruit.RecruitError as e:
+        raise ApiError(str(e), e.code)
+
+
+@route("POST", r"/api/inbox/(\d+)/reply", "viewer")
+def inbox_reply(h, user, b, q, sid):
+    """Antwort: mit text gleich als Entwurf in Outlook (oder zur Freigabe), ohne text als Aufgabe für Claude."""
+    return inbox_call(postfach.reply, user, int(sid), body_str(b, "text"), body_str(b, "anweisung"), body_str(b, "ziel") or "entwurf")
+
+
+@route("PUT", r"/api/inbox/(\d+)/assign", "viewer")
+def inbox_assign(h, user, b, q, sid):
+    return inbox_call(postfach.assign, user, int(sid), b.get("person_id"))
+
+
+@route("POST", r"/api/inbox/(\d+)/notes", "viewer")
+def inbox_note(h, user, b, q, sid):
+    return {"notes": inbox_call(postfach.add_note, user, int(sid), body_str(b, "text"))}
+
+
+@route("PUT", r"/api/inbox/(\d+)/follow", "viewer")
+def inbox_follow(h, user, b, q, sid):
+    try:
+        due = int(b.get("due"))
+    except (TypeError, ValueError):
+        raise ApiError("Zeitpunkt fehlt.")
+    return inbox_call(postfach.follow, user, int(sid), due, b.get("only_no_reply", True) is not False)
+
+
+@route("DELETE", r"/api/inbox/(\d+)/follow", "viewer")
+def inbox_unfollow(h, user, b, q, sid):
+    return inbox_call(postfach.unfollow, user, int(sid))
+
+
+@route("POST", r"/api/inbox/(\d+)/link", "viewer")
+def inbox_link(h, user, b, q, sid):
+    fn = postfach.unlink if b.get("remove") else postfach.link
+    return {"links": inbox_call(fn, user, int(sid), body_str(b, "entity"), int(b.get("id") or 0))}
+
+
+@route("POST", r"/api/inbox/(\d+)/candidate", "viewer")
+def inbox_candidate(h, user, b, q, sid):
+    return inbox_call(postfach.to_candidate, user, int(sid), bool(b.get("force")))
+
+
+@route("POST", r"/api/inbox/(\d+)/summary", "viewer")
+def inbox_summary(h, user, b, q, sid):
+    return inbox_call(postfach.summarize, user, int(sid))
+
+
+@route("GET", "/api/briefing", "viewer")
+def briefing(h, user, b, q):
+    """Dein Tag: was heute ansteht (feste Regeln, keine KI)."""
+    return postfach.briefing(user)
 
 
 @route("POST", "/api/inbox/run", "viewer")
@@ -831,7 +899,22 @@ def routine_get(h, user, b, q, rid):
     owner = db.one("SELECT name FROM users WHERE id=?", (r["created_by"],))
     r["owner"] = owner["name"] if owner else ""
     r["running"] = rid in engine._running
+    r["trust"] = postfach.trust(rid)
+    r["trust_needed"] = postfach.TRUST_STREAK
     return {"routine": r, "runs": recent_runs(20, rid)}
+
+
+@route("POST", r"/api/routines/(\d+)/autonom", "admin")
+def routine_autonomous(h, user, b, q, rid):
+    """Vertrauen: eine bewährte Routine selbst senden lassen. Nur ein Admin in der Software, nie über Claude."""
+    if getattr(h, "via_key", False):
+        raise ApiError("Selbst senden lassen geht nur in der Software, nicht über Claude.", 403)
+    r = engine.get_routine(rid)
+    if not r or r["status"] != "active":
+        raise ApiError("Nur aktive, freigegebene Routinen.")
+    db.x("UPDATE routines SET mode='auto' WHERE id=?", (rid,))
+    db.audit(user, "Routine sendet selbst", "#%d %s (%d Freigaben in Folge ohne Verwerfen)" % (rid, r["name"], postfach.trust(rid)))
+    return engine.get_routine(rid)
 
 
 @route("POST", "/api/routines", "staff")
@@ -926,7 +1009,7 @@ def run_get(h, user, b, q, run_id):
 def outbox(h, user, b, q):
     status = (q.get("status") or ["pending"])[0]
     rows = db.q("SELECT o.id, o.routine_id, o.run_id, o.mailbox, o.to_label, o.subject, o.plain, o.html, o.fixes, "
-                "o.status, o.created, o.sent_at, o.error, r.name AS routine, r.created_by FROM outbox o "
+                "o.status, o.created, o.sent_at, o.error, o.owner_id, COALESCE(r.name, 'Antwort aus dem Posteingang') AS routine, r.created_by FROM outbox o "
                 "LEFT JOIN routines r ON r.id=o.routine_id WHERE o.status=? ORDER BY o.id DESC LIMIT 300", (status,))
     for r in rows:
         r["fixes"] = json.loads(r["fixes"] or "[]")

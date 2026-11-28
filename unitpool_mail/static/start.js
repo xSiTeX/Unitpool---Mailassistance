@@ -3,7 +3,7 @@
 
 // ------------------------------------------------------------ Start (Hub)
 async function pageHub() {
-  const d = await api("GET", "/api/hub");
+  const [d, b] = await Promise.all([api("GET", "/api/hub"), api("GET", "/api/briefing").catch(() => null)]);
   ME.unread = d.unread; ME.pending = d.mail.pending;
   const now = new Date();
   const hour = now.getHours();
@@ -43,9 +43,31 @@ async function pageHub() {
       perm("chat") ? stat(d.unread, "Ungelesen im Chat", "#/chat") : null,
       perm("kalender") ? stat(todayCount, "Deine Termine heute", "#/kalender") : null,
       perm("mail") ? stat(d.mail.active, "Aktive Mail-Routinen", "#/mail/routinen") : null),
+    b ? todayCard(b) : null,
     h("div", { class: "hub-grid" },
       h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Deine nächsten Termine"), h("a", { href: "#/kalender" }, "Kalender öffnen")),
         h("div", { class: "card flush" }, events)),
       h("section", {}, h("div", { class: "sec-h" }, h("h2", {}, "Neu im Chat"), h("a", { href: "#/chat" }, "Chat öffnen")),
         h("div", { class: "card flush" }, latest))));
+}
+
+// „Heute für dich“: was ansteht, mit direktem Link. Feste Regeln, keine KI (dieselben Daten bekommt Claude über `mein_tag`).
+function todayCard(b) {
+  const mailLink = (id) => "#/mail/posteingang?mail=" + id;
+  const who = (m) => m.from_name || m.from_email || "?";
+  const items = [];
+  if (b.approvals) items.push(["send", b.approvals + (b.approvals === 1 ? " Mail wartet" : " Mails warten") + " auf Freigabe", "#/mail/freigaben", ""]);
+  if (b.claude) items.push(["spark", b.claude + (b.claude === 1 ? " Antwort wartet" : " Antworten warten") + " auf Claude", "#/mail/freigaben?status=claude", "Sag deinem Claude: „schreib meine offenen Antworten“."]);
+  b.followups.forEach((f) => items.push(["flag", "Nachverfolgen: " + (f.subject || "(ohne Betreff)"), mailLink(f.id), who(f) + " · fällig " + fmtDT(f.due)]));
+  b.assigned.forEach((m) => items.push(["user", "Dir zugewiesen: " + (m.subject || "(ohne Betreff)"), mailLink(m.id), who(m)]));
+  b.unread.slice(0, 5).forEach((m) => items.push(["mail", m.subject || "(ohne Betreff)", mailLink(m.id), "Ungelesen · " + who(m) + " · " + fmtRel(m.at)]));
+  b.stale.forEach((s) => items.push(["users", ((s.first_name || "") + " " + s.last_name).trim() + ": Update fällig", "#/datenbank/kandidaten/" + s.id,
+    "Seit " + Math.floor((Date.now() / 1000 - s.updated) / 86400) + " Tagen unverändert · " + s.title]));
+  b.trust.forEach((t) => items.push(["shield", "„" + t.name + "“ könnte selbst senden", "#/mail/routinen/" + t.id, t.streak + " Freigaben in Folge ohne Verwerfen"]));
+  return h("section", { class: "today" }, h("div", { class: "sec-h" }, h("h2", {}, "Heute für dich"),
+    tip("Was heute ansteht: Freigaben, Antworten, Nachverfolgen, zugewiesene und ungelesene wichtige Mails, Kandidaten ohne Update. Dein Claude bekommt dasselbe mit „mein_tag“.")),
+    h("div", { class: "card flush" }, items.length ? h("ul", { class: "list" }, items.slice(0, 12).map(([ic, title, href, sub]) => h("li", {},
+      h("span", { class: "av", "aria-hidden": "true" }, icon(ic)),
+      h("div", { class: "grow" }, h("a", { href, class: "title", dir: "auto" }, title), sub ? h("div", { class: "sub", dir: "auto" }, sub) : null))))
+      : h("div", { class: "empty" }, h("b", {}, "Nichts offen"), h("div", {}, "Keine Freigaben, keine fälligen Nachverfolgungen, keine neuen wichtigen Mails."))));
 }
