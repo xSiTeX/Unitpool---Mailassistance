@@ -1,7 +1,8 @@
 """Start: python -m unitpool_mail
 Prüfen der Microsoft-365-Anbindung (nur lesend): python -m unitpool_mail pruefen postfach@firma.de
 Entwickler-Zugang (Dev-ID) anlegen oder erneuern: python -m unitpool_mail dev-id "Name" email@firma.de [--datei pfad]
-Persönliches Outlook-Postfach zum Testen anmelden: python -m unitpool_mail outlook-anmelden"""
+Persönliches Outlook-Postfach zum Testen anmelden: python -m unitpool_mail outlook-anmelden
+Vorführ-Version mit Beispieldaten (sendet nichts): python -m unitpool_mail demo [--neu] [--kein-browser]"""
 import sys
 
 from . import VERSION, auth, compose, config, db, engine, providers, web
@@ -90,6 +91,25 @@ def outlook_login():
     return 0
 
 
+def demo_cmd(args):
+    """Vorführ-Version: eigene Datenbank mit Beispieldaten, simuliertes Postfach, öffnet den Browser."""
+    import os
+    import threading
+    import webbrowser
+    from . import demo
+    print("Unitpool – Vorführ-Version (nur Beispieldaten, es wird nichts verschickt)")
+    if "--neu" in args:
+        print("  Beispieldaten werden frisch angelegt ...")
+    path = demo.open_db("--neu" in args)
+    aid = demo.login_id()
+    url = "http://localhost:%d" % config.PORT
+    print("  Zugangs-ID:  %s" % aid)
+    print("  (steht auch in %s)" % os.path.join(path, "ANMELDUNG.txt"))
+    if "--kein-browser" not in args:
+        threading.Timer(1.5, webbrowser.open, [url]).start()
+    return serve()
+
+
 def serve():
     db.init()
     compose.seed_templates()
@@ -125,6 +145,8 @@ def main(argv=None):
         return outlook_login()
     if args and args[0] in ("dev-id", "entwickler"):
         return dev_id(args[1:])
+    if args and args[0] in ("demo", "vorfuehrung"):
+        return demo_cmd(args[1:])
     if args and args[0] in ("-h", "--help", "hilfe"):
         print(__doc__)
         return 0

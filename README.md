@@ -1,5 +1,7 @@
 # Unitpool-Umgebung (mit Mail-Assistant)
 
+**Vorführ-Version auf einem Laptop:** Python installieren, Repo holen, `Demo-starten.bat` doppelklicken. Genaue Schritte (auch für Claude): [ANLEITUNG-LAPTOP-DEMO.md](ANLEITUNG-LAPTOP-DEMO.md).
+
 Interne Arbeitsumgebung von Unitpool. Nach der Anmeldung mit der persönlichen Zugangs-ID kommt man auf die **Startseite** und wechselt oben über Tabs zwischen den Bereichen:
 
 1. **Mail-Assistant:** Routine-Mails. Claude legt Routinen an, feste Skripte führen sie schnell und zuverlässig aus: Routinen, Läufe, Freigaben, Vorlagen, Kontakte.

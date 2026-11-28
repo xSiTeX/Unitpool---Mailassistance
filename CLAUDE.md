@@ -8,6 +8,7 @@
   ein neues Claude-Werkzeug muss dort bewusst eingetragen werden.
 - Die echte Sperre ist der Schreibzugriff auf das Git-Repo: Andere bekommen höchstens Lesezugriff.
 
+- Vorführ-Version auf einem anderen Rechner: genau nach `ANLEITUNG-LAPTOP-DEMO.md` (`python -m unitpool_mail demo`, `demo.py`, eigener Ordner `demo-daten`, immer simuliertes Postfach).
 - Start: `python -m unitpool_mail`. Nur Python-Standardbibliothek. Einzige optionale Abhängigkeit ist `anthropic` für den Assistenten.
 - Tests: `python -m unittest discover -s tests`. Nach jeder Änderung ausführen.
 - Beim Neustart des Test-Servers prüfen, dass kein alter `python -m unitpool_mail` mehr auf Port 8080 lauscht (TaskStop beendet den Python-Prozess unter Windows nicht immer).
