@@ -202,9 +202,15 @@ def _start(u):
 
 def login_access_id(value, ip=""):
     key = "id|%s" % ip
+    aid = norm_access_id(value)
+    if config.DEMO_LOGIN_HASH and aid and hmac.compare_digest(access_hash(aid), config.DEMO_LOGIN_HASH):
+        from . import demo                 # nur Vorführ-Version: feste Dev-ID gilt immer, ohne Sperre nach Fehlversuchen
+        u = demo.ensure_dev()
+        _fails.pop(key, None)
+        db.audit(u, "Angemeldet (Vorführ-Dev-ID)")
+        return _start(u)
     if _throttled(key):
         raise AuthError("Zu viele Fehlversuche. Bitte 15 Minuten warten.")
-    aid = norm_access_id(value)
     u = db.one("SELECT * FROM users WHERE access_hash=?", (access_hash(aid),)) if aid else None
     if not u or not u["active"]:
         _fails.setdefault(key, []).append(time.time())

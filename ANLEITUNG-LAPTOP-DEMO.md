@@ -10,7 +10,10 @@ Nach der Einrichtung braucht sie kein Internet.
 2. **Code holen:** Das Repo ist privat. Im Browser bei github.com anmelden, `xSiTeX/Unitpool---Mailassistance` öffnen →
    **Code → Download ZIP** → ZIP entpacken (z. B. nach `Dokumente\Unitpool`).
 3. Im entpackten Ordner **`Demo-starten.bat`** doppelklicken. Der Browser öffnet sich mit http://localhost:8080.
-4. Anmelden mit der **Zugangs-ID**, die im schwarzen Fenster steht (auch in `demo-daten\ANMELDUNG.txt`).
+4. Anmelden mit der **Dev-ID**, die im schwarzen Fenster steht (auch in `demo-daten\ANMELDUNG.txt`). Sie ist fest und gilt
+   immer, auch nach dem Zurücksetzen und nach Fehlversuchen, aber nur in der Vorführ-Version. Daneben steht Mehdis Admin-ID,
+   die bei jedem Start neu ist.
+   Meldet das Fenster „Port 8080 ist schon belegt“, läuft die Vorführung schon: dieses Fenster schließen und im offenen Browser anmelden.
 5. Das schwarze Fenster offen lassen, solange du vorführst. Beenden mit Strg+C oder Fenster schließen.
 
 Termine und „Heute für dich“ hängen am Tag, an dem die Beispieldaten angelegt wurden. Am Vorführtag einmal

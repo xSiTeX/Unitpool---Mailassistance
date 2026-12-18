@@ -103,17 +103,25 @@ def demo_cmd(args):
     path = demo.open_db("--neu" in args)
     aid = demo.login_id()
     url = "http://localhost:%d" % config.PORT
-    print("  Zugangs-ID:  %s" % aid)
+    print("  Dev-ID (gilt immer):  %s" % demo.DEV_ID)
+    print("  Admin-ID (Mehdi):     %s" % aid)
     print("  (steht auch in %s)" % os.path.join(path, "ANMELDUNG.txt"))
+    try:
+        srv = web.make_server()
+    except OSError:
+        print("\nPort %d ist schon belegt: Die Vorführung (oder ein anderer Unitpool) läuft wohl schon in einem anderen Fenster."
+              "\nDieses Fenster schließen und im offenen Browser mit der Dev-ID anmelden, oder das andere Fenster vorher beenden." % config.PORT)
+        return 1
     if "--kein-browser" not in args:
         threading.Timer(1.5, webbrowser.open, [url]).start()
-    return serve()
+    return serve(srv)
 
 
-def serve():
-    db.init()
-    compose.seed_templates()
-    srv = web.make_server()
+def serve(srv=None):
+    if srv is None:
+        db.init()
+        compose.seed_templates()
+        srv = web.make_server()
     sched = engine.Scheduler()
     sched.start()
     host, port = srv.server_address[:2]

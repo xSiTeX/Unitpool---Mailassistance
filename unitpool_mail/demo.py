@@ -12,6 +12,11 @@ from datetime import datetime, timedelta
 from . import auth, calendar_, chat, compose, config, db, postfach, providers, recruit, sorting
 
 ADMIN_EMAIL = "chef@unitpool.de"
+DEV_EMAIL = "amir.dev@unitpool.de"
+# Feste Dev-ID nur für die Vorführ-Version: gilt bei jedem Start, nach jedem Zurücksetzen und ohne Sperre nach
+# Fehlversuchen. Sie öffnet nur die Demo-Datenbank (Beispieldaten, simuliertes Postfach), nie die echte Software:
+# config.DEMO_LOGIN_HASH wird ausschließlich in open_db gesetzt.
+DEV_ID = "UP-DEMO-AMIR-UNIT-POOL"
 D = 86400
 
 
@@ -32,16 +37,33 @@ def open_db(fresh=False):
     compose.seed_templates()
     if auth.needs_setup():
         seed()
+    config.DEMO_LOGIN_HASH = auth.access_hash(DEV_ID)
+    ensure_dev()
     return path
 
 
+def ensure_dev():
+    """Dev-Konto der Vorführung anlegen oder reparieren (aktiv, Rolle Entwickler, feste ID), egal was in der Demo geändert wurde."""
+    u = db.one("SELECT * FROM users WHERE email=?", (DEV_EMAIL,))
+    if not u:
+        uid = db.x("INSERT INTO users(name, email, role, pw, mailbox, created) VALUES(?,?,?,?,?,?)",
+                   ("Amir (Entwickler)", DEV_EMAIL, "dev", "", ADMIN_EMAIL, db.now()))
+    else:
+        uid = u["id"]
+    db.x("UPDATE users SET role='dev', active=1, access_hash=? WHERE id=?", (auth.access_hash(DEV_ID), uid))
+    return db.one("SELECT * FROM users WHERE id=?", (uid,))
+
+
 def login_id():
-    """Neue Zugangs-ID für das Demo-Admin-Konto (die alte gilt dann nicht mehr) und als Datei im Demo-Ordner."""
+    """Neue Zugangs-ID für das Demo-Admin-Konto Mehdi (die alte gilt dann nicht mehr), dazu die feste Dev-ID, beides
+    als Datei im Demo-Ordner."""
     u = db.one("SELECT id FROM users WHERE email=?", (ADMIN_EMAIL,))
     aid = auth.issue_access_id(u["id"], None)
     with open(os.path.join(folder(), "ANMELDUNG.txt"), "w", encoding="utf-8") as f:
-        f.write("Unitpool – Vorführ-Version\nAdresse: http://localhost:%d\nZugangs-ID (Admin): %s\n\n"
-                "Nur Beispieldaten, es wird nichts verschickt. Bei jedem Start gibt es eine neue Zugangs-ID.\n" % (config.PORT, aid))
+        f.write("Unitpool – Vorführ-Version\nAdresse: http://localhost:%d\n\n"
+                "Dev-ID (gilt immer, auch nach Zurücksetzen): %s\n"
+                "Admin-ID für Mehdi (neu bei jedem Start):     %s\n\n"
+                "Nur Beispieldaten, es wird nichts verschickt.\n" % (config.PORT, DEV_ID, aid))
     return aid
 
 

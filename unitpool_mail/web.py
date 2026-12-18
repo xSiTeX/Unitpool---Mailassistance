@@ -1496,4 +1496,15 @@ def make_server(host=None, port=None):
     global SETUP_TOKEN
     SETUP_TOKEN = os.environ.get("UNITPOOL_SETUP_TOKEN") or "-".join(
         "".join(secrets.choice(auth.CODE_ALPHABET) for _ in range(4)) for _ in range(3))
-    return ThreadingHTTPServer((host or config.HOST, port if port is not None else config.PORT), Handler)
+    return Server((host or config.HOST, port if port is not None else config.PORT), Handler)
+
+
+class Server(ThreadingHTTPServer):
+    """Unter Windows hieße allow_reuse_address, dass ein zweiter Start denselben Port bekommt und still der alte
+    Server antwortet (andere Daten, andere Zugangs-ID). Deshalb dort exklusiv binden: der zweite Start bricht ab."""
+    def server_bind(self):
+        import socket
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()

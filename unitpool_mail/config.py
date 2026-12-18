@@ -33,6 +33,7 @@ SECURE_COOKIE = os.environ.get("UNITPOOL_HTTPS") == "1"   # hinter HTTPS-Proxy a
 
 # Mail-Anbindung: "demo" (Testdaten, sendet nichts) oder "graph" (Microsoft 365)
 PROVIDER = os.environ.get("UNITPOOL_PROVIDER", "demo")
+DEMO_LOGIN_HASH = ""   # nur die Vorführ-Version setzt das (demo.open_db): feste Dev-ID, die immer gilt
 GRAPH_TENANT_ID = os.environ.get("GRAPH_TENANT_ID", "")
 GRAPH_CLIENT_ID = os.environ.get("GRAPH_CLIENT_ID", "")
 GRAPH_CLIENT_SECRET = os.environ.get("GRAPH_CLIENT_SECRET", "")
