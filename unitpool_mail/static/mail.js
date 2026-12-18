@@ -51,7 +51,7 @@ async function pageRoutines() {
   const d = await api("GET", "/api/routines");
   const list = d.routines.length ? h("div", { class: "card flush scroll-x" }, h("table", {},
     h("thead", {}, h("tr", {}, ["Routine", "Zeitplan", "Modus", "Status", "Letzter Lauf", "Von"].map((t) => h("th", {}, t)))),
-    h("tbody", {}, d.routines.map((r) => h("tr", { class: "click", onclick: () => { location.hash = "#/mail/routinen/" + r.id; } },
+    h("tbody", {}, d.routines.map((r) => h("tr", { class: "click", onclick: () => { location.hash = (r.kind === "skript" ? "#/mail/werkstatt/" : "#/mail/routinen/") + r.id; } },
       h("td", {}, h("b", {}, r.name), h("div", { class: "small muted" }, r.summary.length > 140 ? r.summary.slice(0, 140) + " …" : r.summary)),
       h("td", {}, r.schedule_label), h("td", {}, modeBadge(r.mode)), h("td", {}, routineBadge(r)),
       h("td", { class: "small" }, fmtDT(r.last_run)), h("td", { class: "small" }, r.owner || "–"))))))
@@ -312,6 +312,7 @@ function previewView(p) {
 async function pageRoutineDetail(id) {
   const d = await api("GET", "/api/routines/" + id);
   const r = d.routine;
+  if (r.kind === "skript") { location.replace("#/mail/werkstatt/" + id); return h("div", {}); }
   const mine = can("admin") || (ME.user.id === r.created_by && can("staff"));
   const proposed = r.status === "proposed";
   const previewBox = h("div", {});
@@ -366,6 +367,237 @@ async function pageRoutineDetail(id) {
         h("p", { class: "small muted", style: { marginTop: "10px" } }, "Postfach ", r.mailbox, " · angelegt von ", r.owner, ", ", fmtDate(r.created)),
         r.next_run ? h("p", { class: "small muted" }, "Nächster Lauf: ", fmtDT(r.next_run)) : null)),
     h("div", { style: { marginTop: "16px" } }, previewBox));
+}
+
+// ------------------------------------------------------------ Werkstatt: Routinen als Skripte
+// Muster: Liste (Werkstatt) und Formular mit Seitenteil (Skript bearbeiten). Das Skript sieht aus wie Python, läuft aber in
+// einer abgeschlossenen Umgebung nur mit den Bausteinen. Probelauf zeigt mit echten Daten, was passieren würde, und legt nichts an.
+// Gespeichert ist ein Skript immer „nicht freigegeben“; freigeben kann, wer es angelegt hat, oder ein Admin.
+const WS_START = '# Was soll passieren? Beispiel: Kandidaten im Interview bekommen nach 3 Tagen einen Zwischenstand.\n' +
+  'for p in pipeline(phase="interview", seit_tagen=3):\n' +
+  '    if mail(p, betreff=f"Zwischenstand: {p.auftrag}",\n' +
+  '            text=f"Ihr Gespräch bei {p.kunde} ist angekommen. Wir melden uns, sobald wir etwas hören."):\n' +
+  '        melden(f"{p.name}: Zwischenstand vorbereitet")\n';
+const clipText = (t, n) => (t || "").length > n ? t.slice(0, n) + " …" : (t || "");
+
+async function pageWerkstatt() {
+  const d = await api("GET", "/api/werkstatt");
+  const rows = d.skripte;
+  const go = (id) => { location.hash = "#/mail/werkstatt/" + id; };
+  const table = h("div", { class: "card flush scroll-x" }, h("table", {},
+    h("thead", {}, h("tr", {}, ["Skript", "Wann", "Modus", "Status", "Letzter Lauf", "Von"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, rows.length ? rows.map((r) => h("tr", { class: "click", tabindex: 0, onclick: () => go(r.id), onkeydown: (e) => { if (e.key === "Enter") go(r.id); } },
+      h("td", {}, h("b", {}, r.name), r.params.beschreibung ? h("div", { class: "small muted" }, clipText(r.params.beschreibung, 140)) : null),
+      h("td", {}, r.schedule_label), h("td", {}, modeBadge(r.mode)), h("td", {}, routineBadge(r)),
+      h("td", { class: "small" }, fmtDT(r.last_run)), h("td", { class: "small" }, r.owner_name || "–")))
+      : h("tr", {}, h("td", { colspan: 6 }, emptyState("Noch kein Skript", "Sag deinem Claude, was passieren soll, oder schreib selbst eins.",
+        can("staff") ? h("a", { class: "btn", href: "#/mail/werkstatt/neu" }, "Skript schreiben") : null))))));
+  return h("div", {},
+    pageHead("Werkstatt", tip("Routinen als kleine Skripte, wenn die festen Bausteine unter „Routinen“ nicht reichen. Der Probelauf zeigt mit echten Daten, was passieren würde, ohne etwas zu verschicken. Ein Skript läuft erst nach der Freigabe."),
+      can("staff") ? h("a", { class: "btn primary", href: "#/mail/werkstatt/neu" }, icon("plus"), "Neues Skript") : null),
+    h("div", { class: "card claude", style: { marginBottom: "16px" } }, h("h2", {}, icon("spark"), " Mit Claude bauen"),
+      h("p", { class: "muted small", style: { margin: 0 } }, "Sag deinem Claude (Claude Code oder Claude-App) in normalen Worten, was passieren soll. Claude liest die Bausteine, schreibt das Skript, testet es mit Probeläufen und legt es hier ab. Du prüfst und gibst frei.")),
+    table);
+}
+
+async function pageWerkstattEdit(id) {
+  const [d, s] = await Promise.all([api("GET", "/api/werkstatt"), id ? api("GET", "/api/werkstatt/" + id) : null]);
+  const r = s ? s.skript : null;
+  const mine = can("staff") && (!r || can("admin") || ME.user.id === r.created_by);
+  const P = r ? JSON.parse(JSON.stringify(r.params)) : { wann: { art: "zeitplan", tage: [0, 1, 2, 3, 4], uhrzeit: "09:00" }, skript: WS_START, pro_lauf: 20, beschreibung: "" };
+  let mode = r ? r.mode : "review";
+  const name = h("input", { type: "text", value: r ? r.name : "", placeholder: "z. B. Zwischenstand Interview", required: true, disabled: !mine });
+  const desc = h("input", { type: "text", value: P.beschreibung || "", placeholder: "Ein Satz: was das Skript tut", disabled: !mine });
+  const code = h("textarea", { class: "ws-code", spellcheck: "false", autocapitalize: "off", autocomplete: "off", wrap: "off", "aria-label": "Skript", readonly: !mine }, P.skript || "");
+  const gutter = h("div", { class: "ws-gutter", "aria-hidden": "true" });
+  const pos = h("span", { class: "small muted" });
+  let errLine = null;
+  const snap = () => JSON.stringify([name.value.trim(), code.value, P.wann, P.pro_lauf, desc.value.trim(), mode]);
+  let saved = r ? snap() : null;
+
+  // ---- Editor: Zeilennummern, Tab = 4 Leerzeichen, Einrückung bleibt, Strg+Enter = Probelauf
+  const drawGutter = () => {
+    const n = code.value.split("\n").length;
+    gutter.replaceChildren(...Array.from({ length: n }, (_, i) => h("div", { class: i + 1 === errLine ? "bad" : null }, String(i + 1))));
+    gutter.scrollTop = code.scrollTop;
+  };
+  const caret = () => {
+    const before = code.value.slice(0, code.selectionStart).split("\n");
+    pos.textContent = "Zeile " + before.length + ", Spalte " + (before[before.length - 1].length + 1);
+  };
+  const insert = (text) => {
+    code.focus();
+    if (!document.execCommand || !document.execCommand("insertText", false, text)) code.setRangeText(text, code.selectionStart, code.selectionEnd, "end");
+    drawGutter(); dirty();
+  };
+  code.addEventListener("scroll", () => { gutter.scrollTop = code.scrollTop; });
+  code.addEventListener("input", () => { if (errLine) { errLine = null; } drawGutter(); caret(); dirty(); });
+  code.addEventListener("click", caret);
+  code.addEventListener("keyup", caret);
+  code.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); tryRun(); return; }
+    if (code.readOnly) return;
+    if (e.key === "Tab" && !e.shiftKey) { e.preventDefault(); insert("    "); }
+    if (e.key === "Enter" && !e.shiftKey) {
+      const line = code.value.slice(0, code.selectionStart).split("\n").pop();
+      const ind = (line.match(/^ */) || [""])[0] + (/:\s*(#.*)?$/.test(line) ? "    " : "");
+      if (ind) { e.preventDefault(); insert("\n" + ind); }
+    }
+  });
+  const goLine = (n) => {
+    const lines = code.value.split("\n");
+    const start = lines.slice(0, n - 1).reduce((a, l) => a + l.length + 1, 0);
+    code.focus(); code.setSelectionRange(start, start + (lines[n - 1] || "").length);
+    code.scrollTop = Math.max(0, (n - 4) * 20); caret();
+  };
+
+  // ---- Wann
+  const PH = [["", "jede Phase"]].concat(Object.entries(d.phasen));
+  const sel = (value, opts, onchange, label) => h("select", { "aria-label": label, disabled: !mine, onchange: (e) => { onchange(e.target.value); dirty(); } },
+    opts.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value ?? "") ? "" : null }, t)));
+  const whenBox = h("div", { class: "stack-s" });
+  const drawWhen = () => {
+    const w = P.wann;
+    const parts = [sel(w.art, [["zeitplan", "Zu festen Zeiten"], ["intervall", "In festem Abstand"], ["einmalig", "Einmal"], ["ereignis", "Sofort bei einem Ereignis"]], (v) => {
+      P.wann = v === "zeitplan" ? { art: v, tage: [0, 1, 2, 3, 4], uhrzeit: "09:00" } : v === "intervall" ? { art: v, alle: 1, einheit: "tage" }
+        : v === "ereignis" ? { art: v, ereignis: "phase", phase: "" } : { art: v, am: "" };
+      drawWhen();
+    }, "Wann")];
+    if (w.art === "zeitplan") {
+      const on = new Set(w.tage || []);
+      parts.push(h("div", { class: "row" }, h("div", { class: "seg", role: "group", "aria-label": "Wochentage" }, ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((lbl, i) => {
+        const b = h("button", { type: "button", disabled: !mine, class: on.has(i) ? "on" : null, "aria-pressed": on.has(i) ? "true" : "false" }, lbl);
+        b.onclick = () => { on.has(i) ? on.delete(i) : on.add(i); w.tage = [...on].sort(); b.classList.toggle("on"); b.setAttribute("aria-pressed", on.has(i)); dirty(); };
+        return b;
+      })), h("input", { type: "time", "aria-label": "Uhrzeit", disabled: !mine, value: w.uhrzeit || "09:00", style: { width: "120px" }, oninput: (e) => { w.uhrzeit = e.target.value; dirty(); } })));
+    } else if (w.art === "intervall") {
+      parts.push(h("div", { class: "row" }, h("span", {}, "alle"), h("input", { type: "number", "aria-label": "Abstand", min: 1, disabled: !mine, value: w.alle, style: { width: "90px" }, oninput: (e) => { w.alle = Number(e.target.value); dirty(); } }),
+        sel(w.einheit, [["minuten", "Minuten"], ["stunden", "Stunden"], ["tage", "Tage"]], (v) => { w.einheit = v; }, "Einheit")));
+    } else if (w.art === "ereignis") {
+      parts.push(h("div", { class: "row" }, sel(w.ereignis, [["phase", "Kandidat kommt in eine Phase"], ["mail", "Neue Mail im Posteingang"]], (v) => { w.ereignis = v; drawWhen(); }, "Ereignis"),
+        w.ereignis === "phase" ? sel(w.phase || "", PH, (v) => { w.phase = v || null; }, "Phase") : null),
+        h("p", { class: "small muted", style: { margin: 0 } }, "Im Skript steht dann ", h("code", {}, "ereignis"), " bereit (art, phase, kandidat_id, auftrag_id)."));
+    } else {
+      parts.push(h("input", { type: "datetime-local", "aria-label": "Zeitpunkt", disabled: !mine, value: typeof w.am === "number" ? tsToLocal(w.am) : (w.am || "").replace(" ", "T"), oninput: (e) => { w.am = e.target.value.replace("T", " "); dirty(); } }));
+    }
+    whenBox.replaceChildren(...parts);
+  };
+  drawWhen();
+  const perRun = h("input", { type: "number", min: 1, max: 200, value: P.pro_lauf || 20, disabled: !mine, oninput: (e) => { P.pro_lauf = Number(e.target.value) || 20; dirty(); } });
+  const modes = [["review", "Jede Mail zur Freigabe"], ["draft", "Als Entwurf ins Postfach"]].concat(d.darf_autonom || mode === "auto" ? [["auto", "Selbst senden (nur Admin)"]] : []);
+  const modeSel = sel(mode, modes, (v) => { mode = v; }, "Was mit den Mails passiert");
+
+  // ---- Seitenteil: Ergebnis · Bausteine · Fassungen
+  const out = h("div", { class: "ws-out" }, h("p", { class: "muted small", style: { margin: 0 } }, "Der Probelauf führt das Skript mit den echten Daten aus und zeigt, was passieren würde. Es wird nichts angelegt und nichts verschickt. Kurzbefehl: Strg+Enter."));
+  const ref = h("div", { class: "ws-ref" }, d.bausteine.map(([title, items]) => h("section", {}, h("h3", {}, title),
+    items.map(([sig, txt]) => h("div", { class: "ws-item" },
+      mine && /^[a-z_]+\(/.test(sig) ? h("button", { type: "button", class: "ws-sig", "data-tip": "Einfügen", onclick: () => insert(sig.split("(")[0] + "(") }, sig) : h("code", { class: "ws-sig" }, sig),
+      h("div", { class: "small muted" }, txt))))),
+    h("section", {}, h("h3", {}, "Beispiel"), h("pre", { class: "ws-pre" }, d.beispiel),
+      mine ? h("button", { type: "button", class: "btn", onclick: () => { code.value = d.beispiel; drawGutter(); dirty(); } }, "Beispiel übernehmen") : null));
+  const vers = h("div", {});
+  const drawVersions = () => {
+    const list = r ? r.versions : [];
+    vers.replaceChildren(list.length ? h("ul", { class: "list ws-list" }, list.map((v, i) => h("li", {},
+      h("div", { class: "grow" }, h("div", { class: "title" }, fmtDT(v.created), i === 0 ? " · aktuell" : ""), h("div", { class: "sub" }, v.user_name, v.note ? " · " + v.note : "")),
+      mine && i > 0 ? h("button", { class: "btn", onclick: async () => {
+        const x = await act(() => api("GET", "/api/werkstatt/" + id + "/versionen/" + v.id));
+        if (!x) return;
+        code.value = x.source; if (x.wann && x.wann.art) { P.wann = x.wann; drawWhen(); }
+        drawGutter(); dirty(); toast("Fassung geladen. Zum Übernehmen speichern.");
+      } }, "Laden") : null))) : emptyState("Noch keine Fassungen", "Jedes Speichern legt eine Fassung an."));
+  };
+  drawVersions();
+  const panes = { out, ref, vers };
+  const paneBox = h("div", { class: "ws-pane" }, out);
+  const tabs = h("div", { class: "seg", role: "tablist", "aria-label": "Seitenteil" }, [["out", "Ergebnis"], ["ref", "Bausteine"]].concat(r ? [["vers", "Fassungen"]] : []).map(([k, t], i) => {
+    const b = h("button", { type: "button", role: "tab", class: i === 0 ? "on" : null, "aria-selected": i === 0 ? "true" : "false" }, t);
+    b.onclick = () => { showPane(k); };
+    b.dataset.k = k;
+    return b;
+  }));
+  const showPane = (k) => {
+    for (const b of tabs.children) { const on = b.dataset.k === k; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); }
+    paneBox.replaceChildren(panes[k]);
+  };
+
+  const showResult = (res) => {
+    errLine = res.ok ? null : res.zeile; drawGutter();
+    const mails = res.mails.map((m) => h("details", { class: "ws-mail" },
+      h("summary", {}, h("span", { class: "grow clip" }, h("b", {}, m.an), " · ", m.betreff), m.claude ? h("span", { class: "badge" }, "Claude schreibt") : null, m.antwort ? h("span", { class: "badge" }, "Antwort") : null),
+      h("pre", { class: "ws-pre", dir: "auto" }, m.text)));
+    out.replaceChildren(...[
+      res.ok ? h("p", { class: "ws-status ok" }, icon("check"), " Ohne Fehler · ", res.mails.length, " Mail", res.mails.length === 1 ? "" : "s", " · ",
+        res.uebersprungen.length, " übersprungen · ", res.ms, " ms")
+        : h("div", { class: "ws-status bad", role: "alert" }, h("b", {}, res.fehler), res.zeile ? h("button", { type: "button", class: "btn", onclick: () => goLine(res.zeile) }, "Zu Zeile " + res.zeile) : null,
+          h("p", { class: "small muted", style: { margin: "6px 0 0" } }, "Bei einem Fehler passiert im echten Lauf gar nichts.")),
+      mails.length ? h("section", {}, h("h3", {}, "Mails, die angelegt würden"), mails) : res.ok ? h("p", { class: "muted small" }, "Gerade würde keine Mail angelegt.") : null,
+      res.uebersprungen.length ? h("section", {}, h("h3", {}, "Übersprungen"), h("ul", { class: "small muted ws-ul" }, res.uebersprungen.map((x) => h("li", {}, x.to, x.subject ? " – " + x.subject : "", ": ", h("b", {}, x.reason))))) : null,
+      res.bericht.length ? h("section", {}, h("h3", {}, "Bericht an dich"), h("ul", { class: "small ws-ul" }, res.bericht.map((b) => h("li", {}, b)))) : null,
+      res.notizen.length ? h("section", {}, h("h3", {}, "Notizen bei Kandidaten"), h("ul", { class: "small ws-ul" }, res.notizen.map((n) => h("li", {}, "#" + n.kandidat + ": " + n.text)))) : null,
+      res.ausgabe.length ? h("section", {}, h("h3", {}, "Ausgabe"), h("pre", { class: "ws-pre" }, res.ausgabe.join("\n"))) : null].filter(Boolean));
+    showPane("out");
+  };
+  const body = () => ({ id: r ? r.id : null, name: name.value.trim(), skript: code.value, wann: P.wann, pro_lauf: P.pro_lauf, beschreibung: desc.value.trim(), mode });
+  const runBtn = h("button", { class: "btn", type: "button" }, icon("play"), "Probelauf");
+  const tryRun = async () => {
+    runBtn.disabled = true; out.replaceChildren(h("p", { class: "muted" }, "Probelauf läuft …")); showPane("out");
+    try { showResult(await api("POST", "/api/werkstatt/probelauf", body())); }
+    catch (e) { out.replaceChildren(h("div", { class: "err" }, e.message)); }
+    runBtn.disabled = false;
+  };
+  runBtn.onclick = tryRun;
+  const saveBtn = h("button", { class: "btn primary", type: "button" }, "Speichern");
+  saveBtn.onclick = async () => {
+    if (!name.value.trim()) { name.focus(); toast("Gib dem Skript einen Namen.", true); return; }
+    const res = await act(() => r ? api("PUT", "/api/werkstatt/" + r.id, body()) : api("POST", "/api/werkstatt", body()),
+      r && r.status !== "proposed" ? "Gespeichert. Es läuft erst wieder nach der Freigabe." : "Gespeichert. Noch nicht freigegeben.");
+    if (!res) return;
+    if (!r) { location.hash = "#/mail/werkstatt/" + res.id; return; }
+    render();
+  };
+  const approve = async () => {
+    if (r.mode === "auto" && !(await confirmDanger("„" + r.name + "“ selbst senden lassen?", "Mails gehen ohne Freigabe raus, höchstens " + r.daily_limit + " am Tag.", "Freigeben"))) return;
+    if (await act(() => api("POST", "/api/routines/" + r.id + "/approve"), "Freigegeben. Das Skript läuft jetzt.")) render();
+  };
+  const remove = async () => {
+    if (!(await confirmDanger("Skript „" + r.name + "“ löschen?", "Wartende Freigaben dieses Skripts werden verworfen. Das lässt sich nicht rückgängig machen.", "Skript löschen"))) return;
+    if (await act(() => api("DELETE", "/api/routines/" + r.id), "Gelöscht")) location.hash = "#/mail/werkstatt";
+  };
+  const approveBtn = r && r.status === "proposed" && mine ? h("button", { class: "btn primary", type: "button", onclick: approve }, icon("check"), "Freigeben") : null;
+  const dirty = () => {
+    const changed = !r || snap() !== saved;
+    saveBtn.disabled = !changed || !mine;
+    saveBtn.classList.toggle("primary", changed);
+    if (approveBtn) { approveBtn.disabled = changed; approveBtn.dataset.tip = changed ? "Erst speichern" : ""; }
+  };
+  const actions = [runBtn, mine ? saveBtn : null, approveBtn,
+    r && r.status !== "proposed" && mine ? h("button", { class: "btn", type: "button", disabled: r.running || ME.kill_switch, onclick: () => runNow(r.id).then(() => render()) }, icon("play"), "Jetzt ausführen") : null,
+    r && r.status !== "proposed" && mine ? h("button", { class: "btn", type: "button", onclick: async () => { if (await act(() => api("POST", "/api/routines/" + r.id + "/" + (r.status === "active" ? "pause" : "resume")), r.status === "active" ? "Pausiert" : "Fortgesetzt")) render(); } },
+      icon(r.status === "active" ? "pause" : "play"), r.status === "active" ? "Pausieren" : "Fortsetzen") : null,
+    r && mine ? h("button", { class: "btn ghost", type: "button", onclick: remove }, "Löschen") : null];
+
+  const state = r ? h("div", { class: "row ws-state" }, routineBadge(r), modeBadge(r.mode),
+    h("span", { class: "small muted" }, r.status === "proposed" ? "Läuft erst nach der Freigabe." : r.next_run ? "Nächster Lauf " + fmtDT(r.next_run) : r.params.wann.art === "ereignis" ? "Wartet auf das Ereignis." : "",
+      " · von ", r.owner, " · Postfach ", r.mailbox)) : null;
+  const runs = r && s.runs.length ? h("div", { class: "card flush", style: { marginTop: "16px" } }, h("h2", {}, "Läufe"), h("ul", { class: "list" }, s.runs.map((x) => h("li", {},
+    h("div", { class: "grow" }, h("a", { href: "#/mail/laeufe/" + x.id, class: "title" }, fmtDT(x.started)), h("div", { class: "sub" }, x.started_by, " · ", x.queued, " zur Freigabe, ", x.sent, " gesendet", x.error ? " · " + x.error : "")),
+    badge(RUN_STATUS, x.status))))) : null;
+  drawGutter(); dirty();
+  return h("div", {},
+    pageHead(r ? r.name : "Neues Skript", tip("Schreib das Skript selbst oder lass es Claude schreiben. Probelauf zeigt, was passieren würde. Speichern legt eine Fassung an; danach ist das Skript „nicht freigegeben“, bis du es freigibst."), ...actions),
+    state,
+    h("div", { class: "ws" },
+      h("div", { class: "ws-main" },
+        h("div", { class: "card" },
+          h("div", { class: "inline" }, field("Name", name), field("Beschreibung", desc)),
+          h("div", { class: "ws-editor" }, gutter, code),
+          h("div", { class: "row", style: { justifyContent: "space-between", marginTop: "6px" } }, pos, h("span", { class: "small muted" }, "Tab rückt ein · Strg+Enter startet den Probelauf"))),
+        h("div", { class: "card" }, h("h2", {}, "Wann und wie"),
+          h("div", { class: "inline3" }, h("div", { class: "f" }, h("span", {}, "Wann"), whenBox), field("Höchstens Mails je Lauf", perRun, "Auch die Tageslimits aus den Einstellungen gelten."),
+            field("Mails", modeSel, "Selbst senden kann nur ein Admin einschalten.")))),
+      h("div", { class: "card ws-side" }, tabs, paneBox)),
+    runs);
 }
 
 // ------------------------------------------------------------ Posteingang wie Outlook

@@ -128,6 +128,15 @@ Routinen aus dem Postfach lassen sich frei aus Regeln bauen, zum Beispiel für d
 
 Jede Mail wird im Format des Absenders gesetzt (Einstellungen → Meine Mails): DIN 5008, Schrift und Größe, Anrede-Stil, Gruß, Name und Signatur.
 
+## Werkstatt: Routinen als Skripte
+
+Reichen die festen Bausteine unter Mail → Routinen nicht, gibt es unter **Mail → Werkstatt** Platz für eigene Abläufe als kleines Skript (Schreibweise wie Python).
+- **Bausteine:** Recruiting-Pipeline, Kandidaten, Aufträge, Kunden, gesendete Mails, Posteingang, Antwort da?, Verlauf, Termine, Team, Vorlagen. Aktionen: `mail`, `mail_claude` (Claude schreibt den Text), `melden` (Bericht), `notiz`.
+- **Abgeschlossen:** Das Skript läuft in einem eigenen Interpreter, nicht als echtes Python. Kein Import, keine Dateien, kein Netz, nur die Bausteine; Schritte, Zeit und Listengröße sind begrenzt. Gesperrte Kandidaten und Kontakte ohne Erinnerungen bekommen nie Mails, dieselbe Mail geht nicht zweimal raus, Tageslimits und Not-Aus gelten.
+- **Probelauf:** zeigt mit den echten Daten, was passieren würde (Mails, Übersprungenes mit Grund, Bericht), und legt nichts an. Bei einem Fehler passiert im echten Lauf gar nichts.
+- **Freigabe:** Jedes Speichern legt eine Fassung an und setzt das Skript auf „nicht freigegeben“. Freigeben darf, wer es angelegt hat (ab Mitarbeiter), oder ein Admin. Selbst senden nur mit Admin.
+- **Mit Claude:** Claude liest die Bausteine (`werkstatt_bausteine`), testet mit `skript_probelauf` und legt mit `skript_speichern` ab. Freigeben kann Claude nicht.
+
 ## Posteingang sortieren
 
 Unter Mail → Posteingang bekommt jede neue Mail im Hintergrund eine Kategorie: Kandidaten, Bewerbungen, Kunden, Termine, Rechnungen, Intern, Sonstiges, Benachrichtigungen, Newsletter & Werbung, Abwesend & Unzustellbar. Das passiert nur in der Software, Outlook bleibt unverändert (die Software liest nur).
@@ -146,6 +155,7 @@ Anthropic ist dafür nicht nötig. Einrichtung: [ANLEITUNG-CLAUDE-KONNEKTOR.md](
 **Für Entwickler:** Claude Code bedient die Software auch über `unitpool_mail/mcp_server.py` mit einem persönlichen Schlüssel. In beiden Fällen kann Claude:
 - das Lagebild abrufen,
 - Routinen vorab testen, anlegen, ändern und starten,
+- Skripte in der Werkstatt schreiben und im Probelauf testen,
 - Freigaben senden, als Entwurf ablegen oder verwerfen (senden erst nach ausdrücklichem Ja),
 - den Not-Aus auslösen.
 

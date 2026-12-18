@@ -730,7 +730,8 @@ def fire(event, **info):
             done.append(engine.run_routine(r["id"], "Ereignis"))
         except Exception as e:      # noqa: BLE001 – läuft im Hintergrund, Fehler kommen ins Protokoll
             db.audit(None, "Ereignis-Routine fehlgeschlagen", "#%s: %s" % (r["id"], e))
-    return done
+    from . import werkstatt
+    return done + werkstatt.fire(event, **info)
 
 
 def _readable(text):
@@ -780,6 +781,8 @@ def claude_write(user, oid, text, subject=None):
     target = {"to": [tuple(x) for x in json.loads(o["to_json"] or "[]")], "subject": meta.get("subject") or o["subject"],
               "ref": meta.get("ref") or o["created"], "message_id": o["message_id"], "fields": meta.get("fields") or {}, "du": meta.get("du")}
     mail = build(routine, target, {}, meta.get("stufe") or 1, db.settings(), text=text)
+    if meta.get("betreff_fest"):          # Werkstatt-Skript: Betreff steht schon fest (kein „AW:“)
+        mail["subject"] = meta["subject"]
     if subject and subject.strip():
         mail["subject"] = subject.strip()[:200]
     db.x("UPDATE outbox SET subject=?, plain=?, html=?, fixes=?, status='pending' WHERE id=?",

@@ -5,9 +5,9 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from . import auth, compose, config, db, plans, providers
+from . import auth, compose, config, db, plans, providers, werkstatt
 
-KINDS = {"plan": "Routine nach Bauplan", "no_reply": "Erinnerung bei fehlender Antwort", "test_mail": "Testmail in festem Abstand"}
+KINDS = {"plan": "Routine nach Bauplan", "skript": "Skript aus der Werkstatt", "no_reply": "Erinnerung bei fehlender Antwort", "test_mail": "Testmail in festem Abstand"}
 TEST_DEFAULTS = {"every_minutes": 5, "max_mails": 12}
 MODES = {"review": "Entwurf zur Freigabe", "draft": "Entwurf in Outlook ablegen", "auto": "Autonom senden"}
 # Jede neue oder geänderte Routine ist erst "proposed" (nicht freigegeben) und läuft nie von selbst.
@@ -69,6 +69,8 @@ def plan_next(routine, after=None):
         return int((after or time.time()) + routine["params"]["every_minutes"] * 60)
     if routine.get("kind") == "plan":
         return plans.next_after(routine["params"], after or time.time())
+    if routine.get("kind") == "skript":
+        return werkstatt.next_after(routine["params"], after or time.time())
     return next_run(routine.get("schedule"), after)
 
 
@@ -134,6 +136,8 @@ def routine_row(r):
     r["schedule_label"] = schedule_label(r["schedule"])
     if r["kind"] == "plan":
         r["schedule_label"] = plans.when_text(r["params"]["wann"])
+    if r["kind"] == "skript":
+        r["schedule_label"] = werkstatt.when_text(r["params"]["wann"])
     if r["kind"] == "test_mail":
         r["schedule_label"] = "alle %d Min., Stopp nach %d Mails" % (r["params"].get("every_minutes", 5),
                                                                     r["params"].get("max_mails", 12))
@@ -149,6 +153,8 @@ def describe(r):
     p = r.get("params") or {}
     if r.get("kind") == "plan":
         return plans.describe(p, r)
+    if r.get("kind") == "skript":
+        return werkstatt.describe(r)
     if r.get("kind") == "test_mail":
         return "Schickt alle %d Minuten eine Testmail an die Testadresse, höchstens %d." % (
             p.get("every_minutes", 5), p.get("max_mails", 12))
@@ -191,9 +197,11 @@ def save_routine(data, user, rid=None):
             raise RoutineError(str(e))
         first = (plan["stufen"] or [{}])[0].get("vorlage_id") or data.get("template_id")
         tpl = db.one("SELECT id FROM templates WHERE id=?", (first,)) or db.one("SELECT id FROM templates ORDER BY id LIMIT 1")
+    elif kind == "skript":      # schon von werkstatt.normalize geprüft; Vorlage nur als Platzhalter der Tabelle
+        tpl = db.one("SELECT id FROM templates ORDER BY id LIMIT 1") or {"id": None}
     else:
         tpl = db.one("SELECT id FROM templates WHERE id=?", (data.get("template_id"),))
-    if not tpl:
+    if not tpl or (not tpl["id"] and kind != "skript"):
         raise RoutineError("Bitte eine Vorlage wählen.")
     mode = data.get("mode") or "review"
     if mode not in MODES:
@@ -208,6 +216,8 @@ def save_routine(data, user, rid=None):
         raise RoutineError("Autonom senden darf nur ein Admin einschalten.")
     if kind == "plan":
         params, sched = plan, None
+    elif kind == "skript":
+        params, sched = data.get("params"), None
     else:
         params = clean_test_params(data.get("params")) if kind == "test_mail" else clean_params(data.get("params"))
         sched = None if kind == "test_mail" else clean_schedule(data.get("schedule"))
@@ -263,6 +273,10 @@ def approve_routine(rid, user):
         if not first:
             raise RoutineError("Der Zeitplan hat keinen nächsten Termin (Tage oder Datum prüfen).")
         db.x("UPDATE routines SET params=? WHERE id=?", (json.dumps(prm), rid))
+    elif r["kind"] == "skript":
+        first = werkstatt.first_run(r["params"])
+        if not first and r["params"]["wann"]["art"] != "ereignis":
+            raise RoutineError("Der Zeitplan hat keinen nächsten Termin (Tage oder Datum prüfen).")
     else:
         first = db.now() if r["kind"] == "test_mail" else plan_next(r)     # Testmail: erste Mail beim nächsten Takt
     db.x("UPDATE routines SET status='active', approved_by=?, next_run=? WHERE id=?", (user["id"], first, rid))
@@ -380,6 +394,12 @@ def build_mail(routine, hit, template, settings, now=None):
 
 def preview(routine, provider=None):
     """Trockenlauf: zeigt Treffer und erste Mail, ohne etwas anzulegen."""
+    if routine.get("kind") == "skript":
+        owner = db.one("SELECT * FROM users WHERE id=?", (routine.get("created_by"),))
+        res = werkstatt.preview(routine, owner, provider)
+        return {"hits": [{"to": m["an"], "subject": m["betreff"], "sent_at": db.now()} for m in res["mails"]],
+                "skipped": res["uebersprungen"] + ([{"to": "", "subject": "", "reason": res["fehler"]}] if res["fehler"] else []),
+                "sample": None, "werkstatt": res}
     tpl = db.one("SELECT * FROM templates WHERE id=?", (routine.get("template_id"),))
     s = db.settings()
     if routine.get("kind") == "plan":
@@ -440,6 +460,11 @@ def _run(rid, started_by, user, provider, now):
         log.append({"result": "gestoppt", "reason": "Not-Aus ist aktiv"})
         return finish("stopped", "Not-Aus ist aktiv")
     try:
+        if routine["kind"] == "skript":
+            if werkstatt.run(routine, run_id, s, provider, now or time.time(), log, counts):
+                db.x("UPDATE routines SET status='paused', next_run=NULL WHERE id=?", (rid,))
+                routine["status"] = "paused"
+            return finish("done")
         tpl = db.one("SELECT * FROM templates WHERE id=?", (routine["template_id"],))
         if not tpl:
             raise RoutineError("Die Vorlage dieser Routine gibt es nicht mehr.")

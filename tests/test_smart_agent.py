@@ -93,7 +93,7 @@ class RemindAgentTests(Base):
         # Wächter: jedes schreibende Werkzeug ist hier bewusst freigegeben, keins davon löscht oder verschickt Mails
         writers = {"termin_anlegen", "termin_aendern", "abgleich_mit_kollege", "chat_nachricht", "kandidat_anlegen", "kandidat_phase_setzen", "recruiting_notiz", "routine_bauen",
                    "claude_entwurf", "claude_aufgabe_ueberspringen",   # Text einsetzen (Freigabe/Entwurf) bzw. Platzhalter verwerfen
-                   "mail_aktion"}   # Antwort nur als Entwurf/Freigabe, dazu Notiz, Zuweisung, Nachverfolgen, Kategorie, Datenbank-Bezug
+                   "mail_aktion", "skript_speichern"}   # Antwort nur als Entwurf/Freigabe, dazu Notiz, Zuweisung, Nachverfolgen, Kategorie, Datenbank-Bezug
         self.assertEqual({t["name"] for t in agent.TOOLS} - set(agent.READ_ONLY) - writers, set())
 
     def test_background_agreement(self):

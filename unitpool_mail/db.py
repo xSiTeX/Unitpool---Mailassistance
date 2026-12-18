@@ -119,8 +119,9 @@ def init(path=None):
     from . import calendar_, chat, connector, recruit, sorting   # Chat, Kalender, Konnektor, Recruiting-Datenbank, Sortierung
     chat.init()
     sorting.init()
-    from . import postfach
+    from . import postfach, werkstatt
     postfach.init()
+    werkstatt.init()
     connector.init()
     calendar_.init()
     recruit.init()

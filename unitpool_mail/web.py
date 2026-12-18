@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlparse
 
 from urllib.parse import quote, unquote
 
-from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, connector, db, engine, mcp_server, plans, postfach, providers, recruit, smart, sorting
+from . import VERSION, agent, assistant, auth, calendar_, chat, compose, config, connector, db, engine, mcp_server, plans, postfach, providers, recruit, smart, sorting, werkstatt
 
 COOKIE = "up_session"
 SETUP_TOKEN = None
@@ -49,7 +49,8 @@ AREAS = [("/api/rc/", "datenbank"), ("/api/calendar", "kalender"), ("/api/chat",
          ("/api/settings", "einstellungen"), ("/api/backup", "einstellungen"), ("/api/digest", "einstellungen"),
          ("/api/agent/", "claude"), ("/api/keys", "claude"), ("/api/connector", "claude"),
          ("/api/overview", "mail"), ("/api/routines", "mail"), ("/api/templates", "mail"), ("/api/runs", "mail"),
-         ("/api/outbox", "mail"), ("/api/contacts", "mail"), ("/api/assistant", "mail"), ("/api/mailprefs", "mail"), ("/api/inbox", "mail")]
+         ("/api/outbox", "mail"), ("/api/contacts", "mail"), ("/api/assistant", "mail"), ("/api/mailprefs", "mail"), ("/api/inbox", "mail"),
+         ("/api/werkstatt", "mail")]
 
 
 def required_perm(method, path, role):
@@ -952,6 +953,69 @@ def routine_preview(h, user, b, q, rid):
     if not r:
         raise ApiError("Routine nicht gefunden.", 404)
     return engine.preview(r)
+
+
+@route("GET", "/api/werkstatt", "viewer")
+def werkstatt_list(h, user, b, q):
+    from . import recruit, sorting
+    return {"skripte": werkstatt.scripts(user), "bausteine": werkstatt.BAUSTEINE, "beispiel": werkstatt.BEISPIEL,
+            "phasen": recruit.STAGE_LABEL, "kategorien": sorting.KEYS, "modes": engine.MODES,
+            "darf_autonom": auth.is_admin(user)}
+
+
+def _ws_get(user, rid):
+    try:
+        return werkstatt.get(user, rid)
+    except PermissionError as e:
+        raise ApiError(str(e), 403)
+    except LookupError as e:
+        raise ApiError(str(e), 404)
+
+
+@route("GET", r"/api/werkstatt/(\d+)", "viewer")
+def werkstatt_get(h, user, b, q, rid):
+    r = _ws_get(user, rid)
+    owner = db.one("SELECT name FROM users WHERE id=?", (r["created_by"],))
+    r["owner"] = owner["name"] if owner else ""
+    r["running"] = rid in engine._running
+    return {"skript": r, "runs": recent_runs(10, rid)}
+
+
+@route("GET", r"/api/werkstatt/(\d+)/versionen/(\d+)", "viewer")
+def werkstatt_version(h, user, b, q, rid, vid):
+    _ws_get(user, rid)
+    try:
+        return werkstatt.version(rid, vid)
+    except LookupError as e:
+        raise ApiError(str(e), 404)
+
+
+@route("POST", "/api/werkstatt", "staff")
+def werkstatt_create(h, user, b, q):
+    return werkstatt.save(user, b)
+
+
+@route("PUT", r"/api/werkstatt/(\d+)", "staff")
+def werkstatt_update(h, user, b, q, rid):
+    _ws_get(user, rid)
+    return werkstatt.save(user, b, rid)
+
+
+@route("POST", "/api/werkstatt/probelauf", "staff")
+def werkstatt_try(h, user, b, q):
+    """Probelauf mit dem Text aus dem Editor (auch ungespeichert). Legt nichts an, verschickt nichts."""
+    try:
+        params = werkstatt.normalize(b)
+    except werkstatt.ScriptError as e:
+        return {"ok": False, "fehler": str(e), "zeile": e.line, "mails": [], "uebersprungen": [], "bericht": [], "notizen": [],
+                "ausgabe": [], "schritte": 0, "ms": 0}
+    r = {"id": None, "kind": "skript", "params": params, "created_by": user["id"],
+         "mailbox": (getattr(providers.get(), "account", lambda: "")() or user.get("mailbox") or user["email"]).lower()}
+    if b.get("id"):
+        old = _ws_get(user, int(b["id"]))
+        r.update(id=old["id"], mailbox=old["mailbox"])
+    ev = b.get("ereignis") if isinstance(b.get("ereignis"), dict) else None
+    return werkstatt.preview(r, user, event=ev)
 
 
 @route("POST", "/api/routines/preview", "staff")

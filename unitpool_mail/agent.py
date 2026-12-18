@@ -8,7 +8,7 @@ import re
 import time
 from datetime import datetime
 
-from . import assistant, auth, calendar_, chat, compose, db, engine, plans, postfach, recruit, smart, sorting
+from . import assistant, auth, calendar_, chat, compose, db, engine, plans, postfach, recruit, smart, sorting, werkstatt
 
 S, I, B = {"type": "string"}, {"type": "integer"}, {"type": "boolean"}
 NAMES = {"type": "array", "items": {"type": "string"}, "description": "Vor- oder ganze Namen aus der Team-Liste"}
@@ -156,10 +156,36 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {}}},
     {"name": "routinen_anzeigen", "description": "Alle Mail-Routinen mit Status (nicht freigegeben, aktiv, pausiert) und Beschreibung.",
      "input_schema": {"type": "object", "properties": {}}},
+    {"name": "werkstatt_bausteine", "description": "Werkstatt: Liste aller Bausteine für Routinen-Skripte (Python-ähnlich, ohne import) "
+     "und ein Beispiel. Einmal lesen, bevor du ein Skript schreibst. Für Wünsche, die routine_bauen nicht abbildet.",
+     "input_schema": {"type": "object", "properties": {}}},
+    {"name": "skript_probelauf", "description": "Führt ein Skript mit den echten Daten aus, ohne etwas anzulegen oder zu verschicken: "
+     "zeigt Mails, Übersprungenes, Bericht, ausgabe() und Fehler mit Zeile. Beliebig oft zum Ausprobieren.",
+     "input_schema": {"type": "object", "properties": {
+         "skript": dict(S, description="Skripttext; leer lassen, um das gespeicherte Skript von skript_id zu prüfen"),
+         "skript_id": dict(I, description="Gespeichertes Skript (für „schon geschrieben“ und als Vorlage)"),
+         "ereignis": {"type": "object", "description": "Zum Testen von Ereignis-Skripten, z. B. {\"art\": \"phase\", \"phase\": \"interview\", \"kandidat_id\": 3}"}}}},
+    {"name": "skript_speichern", "description": "Speichert ein Werkstatt-Skript als Routine (neu, oder mit skript_id eine neue Fassung). "
+     "Es ist danach „nicht freigegeben“ und läuft erst, wenn ein Mensch es in der Software unter Mail → Werkstatt freigibt. "
+     "Erst mit skript_probelauf fehlerfrei testen.",
+     "input_schema": {"type": "object", "properties": {
+         "name": S, "skript": S, "skript_id": I, "beschreibung": dict(S, description="Ein Satz: was das Skript tut"),
+         "notiz": dict(S, description="Was sich in dieser Fassung geändert hat"),
+         "wann": {"type": "object", "description": "zeitplan (tage, uhrzeit), intervall (alle, einheit), einmalig (am) oder ereignis (ereignis phase|mail, optional phase)",
+                  "properties": {"art": {"type": "string", "enum": ["zeitplan", "intervall", "einmalig", "ereignis"]},
+                                 "tage": {"type": "array", "items": {"type": "string", "enum": ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]}},
+                                 "uhrzeit": S, "alle": I, "einheit": {"type": "string", "enum": ["minuten", "stunden", "tage"]},
+                                 "am": dict(S, description="JJJJ-MM-TT HH:MM"), "ereignis": {"type": "string", "enum": ["phase", "mail"]},
+                                 "phase": S}},
+         "pro_lauf": dict(I, description="Höchstens so viele Mails je Lauf (Standard 20)"),
+         "modus": {"type": "string", "enum": ["review", "draft"], "description": "review: jede Mail wartet auf Freigabe (Standard); draft: Entwurf im Postfach"}},
+         "required": ["name"]}},
+    {"name": "skript_lesen", "description": "Ein Werkstatt-Skript mit Text, Zeitplan, Status, Fassungen und letzten Läufen.",
+     "input_schema": {"type": "object", "properties": {"skript_id": I}, "required": ["skript_id"]}},
 ]
 READ_ONLY = {"team", "kalender_anzeigen", "termin_aus_satz", "freie_zeit_finden", "mail_lagebild", "kandidaten_suchen",
              "kandidat_anzeigen", "auftraege_anzeigen", "passende_kandidaten", "routinen_anzeigen", "vorlagen_anzeigen", "claude_aufgaben",
-             "mein_tag", "posteingang", "mail_lesen"}
+             "mein_tag", "posteingang", "mail_lesen", "werkstatt_bausteine", "skript_probelauf", "skript_lesen"}
 WORK_START, WORK_END = 8, 18   # Zusagen durch Claude nur Mo-Fr in dieser Zeit
 
 
@@ -224,7 +250,8 @@ TOOL_PERM = {"kalender_anzeigen": "kalender", "termin_aus_satz": "kalender", "fr
              "kandidat_phase_setzen": "datenbank.bearbeiten", "recruiting_notiz": "datenbank.bearbeiten",
              "routine_bauen": "mail.bearbeiten", "routinen_anzeigen": "mail", "vorlagen_anzeigen": "mail",
              "claude_aufgaben": "mail.bearbeiten", "claude_entwurf": "mail.bearbeiten", "claude_aufgabe_ueberspringen": "mail.bearbeiten",
-             "posteingang": "mail", "mail_lesen": "mail", "mail_aktion": "mail.bearbeiten"}
+             "posteingang": "mail", "mail_lesen": "mail", "mail_aktion": "mail.bearbeiten",
+             "werkstatt_bausteine": "mail", "skript_probelauf": "mail.bearbeiten", "skript_speichern": "mail.bearbeiten", "skript_lesen": "mail"}
 
 
 def run(user, name, args):
@@ -389,7 +416,65 @@ def _run(user, name, a):
         return postfach.claude_read(user, int(a["mail_id"]))
     if name == "mail_aktion":
         return mail_action(user, a)
+    if name == "werkstatt_bausteine":
+        return werkstatt.reference_text() + "\n\nBeispiel:\n" + werkstatt.BEISPIEL
+    if name == "skript_probelauf":
+        return script_try(user, a)
+    if name == "skript_speichern":
+        return script_save(user, a)
+    if name == "skript_lesen":
+        return script_read(user, int(a["skript_id"]))
     raise ToolError("Unbekanntes Werkzeug %s." % name)
+
+
+def _acc_mailbox(user):
+    from . import providers
+    return (getattr(providers.get(), "account", lambda: "")() or user.get("mailbox") or user["email"]).lower()
+
+
+def script_try(user, a):
+    """Probelauf für Claude: kurz, ohne ganze Mailtexte (Nutzungslimit schonen)."""
+    old = werkstatt.get(user, int(a["skript_id"])) if a.get("skript_id") else None
+    source = a.get("skript") or (old["params"]["skript"] if old else "")
+    data = {"skript": source, "wann": old["params"]["wann"] if old else None, "pro_lauf": old["params"].get("pro_lauf") if old else None}
+    try:
+        params = werkstatt.normalize(data)
+    except werkstatt.ScriptError as e:
+        return "FEHLER %s" % e
+    r = {"id": old["id"] if old else None, "kind": "skript", "params": params, "created_by": user["id"],
+         "mailbox": old["mailbox"] if old else _acc_mailbox(user)}
+    ev = a.get("ereignis") if isinstance(a.get("ereignis"), dict) else None
+    return werkstatt.preview_text(werkstatt.preview(r, user, event=ev))
+
+
+def script_save(user, a):
+    rid = int(a["skript_id"]) if a.get("skript_id") else None
+    old = werkstatt.get(user, rid) if rid else None
+    mode = a.get("modus") or (old["mode"] if old and old["mode"] != "auto" else "review")
+    if mode not in ("review", "draft"):
+        raise ToolError("modus: review oder draft. Selbst senden schaltet nur ein Admin in der Software ein.")
+    data = {"name": a.get("name") or (old["name"] if old else ""), "skript": a.get("skript") or (old["params"]["skript"] if old else ""),
+            "wann": a.get("wann") or (old["params"]["wann"] if old else None),
+            "pro_lauf": a.get("pro_lauf") or (old["params"].get("pro_lauf") if old else None),
+            "beschreibung": a.get("beschreibung") if a.get("beschreibung") is not None else (old["params"].get("beschreibung") if old else ""),
+            "notiz": a.get("notiz") or "von Claude", "mode": mode, "mailbox": old["mailbox"] if old else None}
+    r = werkstatt.save(user, data, rid)
+    return ("Skript #%d „%s“ gespeichert (%s, %s). Nicht freigegeben: läuft erst, wenn ein Mensch es in der Software unter "
+            "Mail → Werkstatt freigibt." % (r["id"], r["name"], r["schedule_label"], engine.MODES.get(r["mode"], r["mode"])))
+
+
+def script_read(user, rid):
+    r = werkstatt.get(user, rid)
+    p = r["params"]
+    runs = db.q("SELECT started, status, found, queued, sent, error FROM runs WHERE routine_id=? ORDER BY id DESC LIMIT 5", (rid,))
+    out = ["#%d %s · %s · %s · %s, höchstens %d je Lauf" % (r["id"], r["name"], r["status_label"], r["schedule_label"],
+                                                         r["mode_label"], p.get("pro_lauf", 20))]
+    if p.get("beschreibung"):
+        out.append(p["beschreibung"])
+    out += ["Fassungen: %d (letzte von %s)" % (len(r["versions"]), r["versions"][0]["user_name"] if r["versions"] else "-")]
+    out += ["Lauf %s: %s, %d Mails%s" % (_fmt(x["started"]), x["status"], x["queued"] + x["sent"], ", " + x["error"] if x["error"] else "")
+            for x in runs]
+    return "\n".join(out) + "\n---\n" + p["skript"]
 
 
 def mail_action(user, a):

@@ -459,7 +459,7 @@ def set_stage(user, jid, cand_id, stage, note=""):
         db.x("UPDATE rc_candidates SET status='platziert', updated=? WHERE id=?", (now, cand_id))
         db.audit(user, "Kandidat platziert", "%s bei %s" % (j["title"], j["company"] or ""))
     from . import plans
-    plans.fire("phase", stage=stage)
+    plans.fire("phase", stage=stage, candidate_id=cand_id, job_id=jid)
     return db.one("SELECT * FROM rc_pipeline WHERE job_id=? AND candidate_id=?", (jid, cand_id))
 
 
