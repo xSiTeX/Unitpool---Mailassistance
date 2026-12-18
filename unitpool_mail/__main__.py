@@ -100,18 +100,18 @@ def demo_cmd(args):
     print("Unitpool – Vorführ-Version (nur Beispieldaten, es wird nichts verschickt)")
     if "--neu" in args:
         print("  Beispieldaten werden frisch angelegt ...")
+    try:                                   # erst den Port prüfen: ein zweiter Start darf die Daten und IDs nicht anfassen
+        srv = web.make_server()
+    except OSError:
+        print("\nPort %d ist schon belegt: Die Vorführung (oder ein anderer Unitpool) läuft wohl schon in einem anderen Fenster."
+              "\nDieses Fenster schließen und im offenen Browser mit der Dev-ID anmelden, oder das andere Fenster vorher beenden." % config.PORT)
+        return 1
     path = demo.open_db("--neu" in args)
     aid = demo.login_id()
     url = "http://localhost:%d" % config.PORT
     print("  Dev-ID (gilt immer):  %s" % demo.DEV_ID)
     print("  Admin-ID (Mehdi):     %s" % aid)
     print("  (steht auch in %s)" % os.path.join(path, "ANMELDUNG.txt"))
-    try:
-        srv = web.make_server()
-    except OSError:
-        print("\nPort %d ist schon belegt: Die Vorführung (oder ein anderer Unitpool) läuft wohl schon in einem anderen Fenster."
-              "\nDieses Fenster schließen und im offenen Browser mit der Dev-ID anmelden, oder das andere Fenster vorher beenden." % config.PORT)
-        return 1
     if "--kein-browser" not in args:
         threading.Timer(1.5, webbrowser.open, [url]).start()
     return serve(srv)
